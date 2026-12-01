@@ -21,3 +21,9 @@ export const SHOW_DURATION_STEPPER_FALLBACK = false
  * switch lives in Settings; this is the developer kill switch.
  */
 export const VOICE_DICTATION_ENABLED = true
+
+/**
+ * POS (the workflow board module, `modules/pos`). Off hides the sidebar entry
+ * and the route; the tables stay untouched.
+ */
+export const POS_ENABLED = true

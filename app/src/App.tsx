@@ -13,6 +13,8 @@ import { SettingsPage } from '@/routes/SettingsPage'
 import { AddDevicePage } from '@/routes/AddDevicePage'
 import { ActivityLogPage } from '@/routes/ActivityLogPage'
 import { NeedsAttentionPage } from '@/routes/NeedsAttentionPage'
+import { PosPage } from '@/modules/pos'
+import { POS_ENABLED } from '@/lib/featureFlags'
 import { StorageNotice } from '@/components/StorageNotice'
 import { AuthProvider, resolveGateView, useAuth } from '@/state/AuthContext'
 import { BoardProvider, useBoard } from '@/state/BoardContext'
@@ -190,6 +192,7 @@ function AuthedApp({ now }: { now?: Date }) {
                     />
                     <Route path="/dashboard" element={<DashboardPage />} />
                     <Route path="/product-page" element={<ProductPage />} />
+                    {POS_ENABLED ? <Route path="/pos" element={<PosPage />} /> : null}
                     <Route path="/health-sync" element={<HealthSyncPage />} />
                     <Route path="/health-sync/callback" element={<HealthSyncCallbackPage />} />
                     <Route path="/settings" element={<SettingsPage />} />
@@ -236,7 +239,7 @@ function AuthedApp({ now }: { now?: Date }) {
   )
 }
 
-const BUTTON_PAGE_PATHS = ['/dashboard', '/product-page']
+const BUTTON_PAGE_PATHS = ['/dashboard', '/product-page', '/pos']
 
 /**
  * Thin adapter between the app-wide providers (`BoardContext`, `AuthContext`)
