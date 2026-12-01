@@ -3,10 +3,10 @@ import { Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { fieldClass, labelClass } from '@/components/ui/formField'
 import { cn } from '@/lib/utils'
-import type { PauseBoardApi } from '../data/usePauseBoard'
+import type { PosBoardApi } from '../data/usePosBoard'
 import { moveId, sortedCategories, sortedWorkTypes, stagesOf } from '../domain/board'
 import { cleanFieldLabels, DEFAULT_FIELD_LABELS, DEFAULT_TICKET_PREFIX, isValidPrefix, LABEL_MAX } from '../domain/labels'
-import { FIELD_KEYS, type FieldKey, type PauseBoardData } from '../domain/types'
+import { FIELD_KEYS, type FieldKey, type PosBoardData } from '../domain/types'
 import { EditableList, type EditableItem } from './EditableList'
 import { Modal } from './Modal'
 
@@ -30,20 +30,20 @@ export function CustomizeDialog({
   tab: CustomizeTab
   onTab: (tab: CustomizeTab) => void
   onClose: () => void
-  data: PauseBoardData
-  board: PauseBoardApi
+  data: PosBoardData
+  board: PosBoardApi
 }) {
   return (
-    <Modal open wide onClose={onClose} title="Customize Pause" description="Everything saves to the server as you go.">
+    <Modal open wide onClose={onClose} title="Customize POS" description="Everything saves to the server as you go.">
       <div role="tablist" aria-label="Customize" className="mb-lg flex gap-xs overflow-x-auto rounded-md bg-ink/[0.06] p-xs">
         {TABS.map((t) => (
           <button
             key={t.id}
-            id={`pause-tab-${t.id}`}
+            id={`pos-tab-${t.id}`}
             role="tab"
             type="button"
             aria-selected={tab === t.id}
-            aria-controls={`pause-panel-${t.id}`}
+            aria-controls={`pos-panel-${t.id}`}
             onClick={() => onTab(t.id)}
             className={cn(
               'h-segment shrink-0 rounded-sm px-lg text-body font-semibold transition-colors',
@@ -54,7 +54,7 @@ export function CustomizeDialog({
           </button>
         ))}
       </div>
-      <div role="tabpanel" id={`pause-panel-${tab}`} aria-labelledby={`pause-tab-${tab}`}>
+      <div role="tabpanel" id={`pos-panel-${tab}`} aria-labelledby={`pos-tab-${tab}`}>
         {tab === 'board' ? <BoardTab data={data} board={board} /> : null}
         {tab === 'types' ? <TypesTab data={data} board={board} /> : null}
         {tab === 'fields' ? <FieldsTab data={data} board={board} /> : null}
@@ -63,7 +63,7 @@ export function CustomizeDialog({
   )
 }
 
-function BoardTab({ data, board }: { data: PauseBoardData; board: PauseBoardApi }) {
+function BoardTab({ data, board }: { data: PosBoardData; board: PosBoardApi }) {
   const categories = sortedCategories(data.categories)
   const items: EditableItem[] = categories.map((c) => {
     const count = data.tickets.filter((t) => t.categoryId === c.id).length
@@ -77,8 +77,8 @@ function BoardTab({ data, board }: { data: PauseBoardData; board: PauseBoardApi 
 
   return (
     <div className="flex flex-col gap-2xl">
-      <section aria-labelledby="pause-cats">
-        <h3 id="pause-cats" className="mb-xs text-brand font-semibold text-ink">Categories</h3>
+      <section aria-labelledby="pos-cats">
+        <h3 id="pos-cats" className="mb-xs text-brand font-semibold text-ink">Categories</h3>
         <p className="mb-md text-caption text-ink-dim">Each category is a row on the board, top to bottom in this order. Name them anything — Easy, Hard, a project.</p>
         <EditableList
           items={items}
@@ -111,8 +111,8 @@ function BoardTab({ data, board }: { data: PauseBoardData; board: PauseBoardApi 
           }
         })
         return (
-          <section key={category.id} aria-labelledby={`pause-stages-${category.id}`}>
-            <h3 id={`pause-stages-${category.id}`} className="mb-xs text-brand font-semibold text-ink">Stages in {category.name}</h3>
+          <section key={category.id} aria-labelledby={`pos-stages-${category.id}`}>
+            <h3 id={`pos-stages-${category.id}`} className="mb-xs text-brand font-semibold text-ink">Stages in {category.name}</h3>
             <p className="mb-md text-caption text-ink-dim">Left to right on the board. Use one stage or as many as you like.</p>
             <EditableList
               items={stageItems}
@@ -136,7 +136,7 @@ function BoardTab({ data, board }: { data: PauseBoardData; board: PauseBoardApi 
   )
 }
 
-function TypesTab({ data, board }: { data: PauseBoardData; board: PauseBoardApi }) {
+function TypesTab({ data, board }: { data: PosBoardData; board: PosBoardApi }) {
   const types = sortedWorkTypes(data.workTypes)
   const items: EditableItem[] = types.map((t) => {
     const count = data.tickets.filter((x) => x.workTypeId === t.id).length
@@ -168,7 +168,7 @@ function TypesTab({ data, board }: { data: PauseBoardData; board: PauseBoardApi 
   )
 }
 
-function FieldsTab({ data, board }: { data: PauseBoardData; board: PauseBoardApi }) {
+function FieldsTab({ data, board }: { data: PosBoardData; board: PosBoardApi }) {
   const { settings } = data
   const [prefix, setPrefix] = useState(settings.ticketPrefix)
   const [labels, setLabels] = useState<Partial<Record<FieldKey, string>>>(settings.fieldLabels)
@@ -186,9 +186,9 @@ function FieldsTab({ data, board }: { data: PauseBoardData; board: PauseBoardApi
     >
       <p className="text-caption text-ink-dim">Rename any field to fit how you work — “Assigned to” can become “Delegated to”. Leave a box empty to use the original name.</p>
       <div>
-        <label htmlFor="pause-prefix" className={`${labelClass} mb-xs block`}>Ticket id prefix</label>
+        <label htmlFor="pos-prefix" className={`${labelClass} mb-xs block`}>Ticket id prefix</label>
         <input
-          id="pause-prefix"
+          id="pos-prefix"
           value={prefix}
           maxLength={10}
           aria-invalid={!prefixOk}
@@ -202,9 +202,9 @@ function FieldsTab({ data, board }: { data: PauseBoardData; board: PauseBoardApi
       <div className="grid grid-cols-2 gap-lg mobile:grid-cols-1">
         {FIELD_KEYS.map((key) => (
           <div key={key}>
-            <label htmlFor={`pause-label-${key}`} className={`${labelClass} mb-xs block`}>{DEFAULT_FIELD_LABELS[key]}</label>
+            <label htmlFor={`pos-label-${key}`} className={`${labelClass} mb-xs block`}>{DEFAULT_FIELD_LABELS[key]}</label>
             <input
-              id={`pause-label-${key}`}
+              id={`pos-label-${key}`}
               value={labels[key] ?? ''}
               maxLength={LABEL_MAX}
               placeholder={DEFAULT_FIELD_LABELS[key]}

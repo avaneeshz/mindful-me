@@ -1,17 +1,17 @@
 /**
- * Every failure on the Pause board is shown to the user — nothing is swallowed
+ * Every failure on the POS board is shown to the user — nothing is swallowed
  * and nothing is kept "for later" on the device. This turns whatever went wrong
  * (a database rule, a lost connection, an expired sign-in, a bug) into a plain
  * sentence plus the technical detail for anyone who wants it.
  */
-export class PauseError extends Error {
+export class PosError extends Error {
   constructor(
     message: string,
     readonly detail?: string,
     readonly code?: string,
   ) {
     super(message)
-    this.name = 'PauseError'
+    this.name = 'PosError'
   }
 }
 
@@ -33,7 +33,7 @@ function technical(e: PostgrestLike): string {
 
 /** Friendly sentence for a database / network error. */
 export function describeFailure(error: unknown): { message: string; detail?: string; code?: string } {
-  if (error instanceof PauseError) return { message: error.message, detail: error.detail, code: error.code }
+  if (error instanceof PosError) return { message: error.message, detail: error.detail, code: error.code }
 
   if (error instanceof TypeError || (error instanceof Error && /failed to fetch|networkerror|load failed|network request failed/i.test(error.message))) {
     return {
@@ -65,7 +65,7 @@ export function describeFailure(error: unknown): { message: string; detail?: str
         return { message: 'That item no longer exists. Reload the board.', detail, code }
       case '42P01':
       case 'PGRST205':
-        return { message: 'The Pause tables aren’t set up on this server yet.', detail, code }
+        return { message: 'The POS tables aren’t set up on this server yet.', detail, code }
       default:
         if (error.status === 401 || /jwt/i.test(text)) {
           return { message: 'Your session has expired. Sign out and back in, then try again.', detail, code }
@@ -80,9 +80,9 @@ export function describeFailure(error: unknown): { message: string; detail?: str
   return { message: 'Something unexpected went wrong.', detail: error instanceof Error ? error.message : String(error) }
 }
 
-export function notConfiguredError(): PauseError {
-  return new PauseError(
-    'Pause saves straight to the server, and this app isn’t connected to one.',
+export function notConfiguredError(): PosError {
+  return new PosError(
+    'POS saves straight to the server, and this app isn’t connected to one.',
     'VITE_SUPABASE_URL / VITE_SUPABASE_PUBLISHABLE_KEY are not set.',
   )
 }

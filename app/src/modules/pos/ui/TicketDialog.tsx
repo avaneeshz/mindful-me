@@ -7,19 +7,19 @@ import { localDateISO } from '@/lib/localTime'
 import { sortedCategories, sortedWorkTypes, stagesOf } from '../domain/board'
 import { effortVariance, reconcileEstimate, realDays, validateTicket, type EstimateField } from '../domain/dates'
 import { labelFor, ticketKey } from '../domain/labels'
-import type { FieldKey, PauseBoardData, PauseTicket, TicketInput } from '../domain/types'
+import type { FieldKey, PosBoardData, PosTicket, TicketInput } from '../domain/types'
 import { Modal } from './Modal'
 
 export type TicketDialogTarget =
   | { kind: 'create'; categoryId: string }
-  | { kind: 'edit'; ticket: PauseTicket }
+  | { kind: 'edit'; ticket: PosTicket }
 
 interface Draft extends Omit<TicketInput, 'estimatedDays'> {
   /** Kept as text so a half-typed number isn't fought with. */
   estimatedText: string
 }
 
-function initialDraft(target: TicketDialogTarget, data: PauseBoardData): Draft {
+function initialDraft(target: TicketDialogTarget, data: PosBoardData): Draft {
   if (target.kind === 'edit') {
     const t = target.ticket
     return {
@@ -57,7 +57,7 @@ export function TicketDialog({
   onCustomize,
 }: {
   target: TicketDialogTarget
-  data: PauseBoardData
+  data: PosBoardData
   saving: boolean
   deleting: boolean
   onClose: () => void
@@ -273,7 +273,7 @@ function Field({
   wide?: boolean
   children: (id: string, aria: { 'aria-invalid'?: true; 'aria-describedby'?: string }) => ReactNode
 }) {
-  const id = `pause-f-${label.replace(/\W+/g, '-').toLowerCase()}`
+  const id = `pos-f-${label.replace(/\W+/g, '-').toLowerCase()}`
   const noteId = `${id}-note`
   const note = error ?? hint
   return (

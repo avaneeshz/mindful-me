@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { AlertTriangle, ChevronDown, X } from 'lucide-react'
-import type { PauseNotice } from '../data/usePauseBoard'
+import type { PosNotice } from '../data/usePosBoard'
 
 /**
  * Every failure lands here and stays until dismissed — a failed save must never
  * fade away unseen. Fixed to the bottom so it is visible over a dialog too.
  */
-export function NoticeStack({ notices, onDismiss }: { notices: PauseNotice[]; onDismiss: (id: number) => void }) {
+export function NoticeStack({ notices, onDismiss }: { notices: PosNotice[]; onDismiss: (id: number) => void }) {
   if (notices.length === 0) return null
   return (
     <div
@@ -21,7 +21,7 @@ export function NoticeStack({ notices, onDismiss }: { notices: PauseNotice[]; on
   )
 }
 
-function Notice({ notice, onDismiss }: { notice: PauseNotice; onDismiss: () => void }) {
+function Notice({ notice, onDismiss }: { notice: PosNotice; onDismiss: () => void }) {
   const [open, setOpen] = useState(false)
   return (
     <div

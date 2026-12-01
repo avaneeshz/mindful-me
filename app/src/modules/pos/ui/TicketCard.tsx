@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { ticketKey } from '../domain/labels'
-import type { PauseStage, PauseTicket } from '../domain/types'
+import type { PosStage, PosTicket } from '../domain/types'
 
 /**
  * A ticket on the board shows only its id, title and type of work; everything
@@ -20,14 +20,14 @@ export function TicketCard({
   onDragStart,
   onDragEnd,
 }: {
-  ticket: PauseTicket
+  ticket: PosTicket
   prefix: string
   workTypeName: string
-  previous: PauseStage | null
-  next: PauseStage | null
+  previous: PosStage | null
+  next: PosStage | null
   busy: boolean
   onOpen: () => void
-  onMove: (stage: PauseStage) => void
+  onMove: (stage: PosStage) => void
   onDragStart: () => void
   onDragEnd: () => void
 }) {

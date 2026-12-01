@@ -1,34 +1,34 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { EMPTY_SETTINGS } from '../domain/labels'
-import type { FieldKey, PauseBoardData, PauseTicket, TicketInput } from '../domain/types'
+import type { FieldKey, PosBoardData, PosTicket, TicketInput } from '../domain/types'
 import { describeFailure } from './errors'
-import * as api from './pauseApi'
+import * as api from './posApi'
 
-export interface PauseNotice {
+export interface PosNotice {
   id: number
-  /** What was being attempted, e.g. "Couldn’t move PAUSE-4". */
+  /** What was being attempted, e.g. "Couldn’t move POS-4". */
   title: string
   message: string
   detail?: string
 }
 
-export type PauseLoadState =
+export type PosLoadState =
   | { status: 'loading' }
   | { status: 'error'; message: string; detail?: string }
-  | { status: 'ready'; data: PauseBoardData }
+  | { status: 'ready'; data: PosBoardData }
 
-const EMPTY: PauseBoardData = { categories: [], stages: [], workTypes: [], tickets: [], settings: EMPTY_SETTINGS }
+const EMPTY: PosBoardData = { categories: [], stages: [], workTypes: [], tickets: [], settings: EMPTY_SETTINGS }
 
 /**
- * The Pause board's single source of state. Server-first by design: every
+ * The POS board's single source of state. Server-first by design: every
  * action calls the server, waits, and only then changes what's on screen from
  * the server's answer. A failure never changes the board — it raises a notice
  * the user has to dismiss, and the action resolves `false` so a dialog can stay
  * open with the user's input intact.
  */
-export function usePauseBoard() {
-  const [state, setState] = useState<PauseLoadState>({ status: 'loading' })
-  const [notices, setNotices] = useState<PauseNotice[]>([])
+export function usePosBoard() {
+  const [state, setState] = useState<PosLoadState>({ status: 'loading' })
+  const [notices, setNotices] = useState<PosNotice[]>([])
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set())
   const noticeId = useRef(0)
   const alive = useRef(true)
@@ -45,7 +45,7 @@ export function usePauseBoard() {
   const fail = useCallback((title: string, error: unknown) => {
     const { message, detail } = describeFailure(error)
     // eslint-disable-next-line no-console
-    console.error(`[pause] ${title}`, error)
+    console.error(`[pos] ${title}`, error)
     setNotices((n) => [...n, { id: ++noticeId.current, title, message, detail }])
   }, [])
 
@@ -57,7 +57,7 @@ export function usePauseBoard() {
     } catch (error) {
       const { message, detail } = describeFailure(error)
       // eslint-disable-next-line no-console
-      console.error('[pause] load failed', error)
+      console.error('[pos] load failed', error)
       if (alive.current) setState({ status: 'error', message, detail })
     }
   }, [])
@@ -68,7 +68,7 @@ export function usePauseBoard() {
 
   /** Runs one server action; `key` marks what is busy. Resolves true only if it landed. */
   const run = useCallback(
-    async (title: string, key: string, action: () => Promise<(d: PauseBoardData) => PauseBoardData>): Promise<boolean> => {
+    async (title: string, key: string, action: () => Promise<(d: PosBoardData) => PosBoardData>): Promise<boolean> => {
       setPending((p) => new Set(p).add(key))
       try {
         const apply = await action()
@@ -91,8 +91,8 @@ export function usePauseBoard() {
   )
 
   const data = state.status === 'ready' ? state.data : EMPTY
-  const keyOf = (t: PauseTicket) => `${data.settings.ticketPrefix}-${t.number}`
-  const replaceTicket = (t: PauseTicket) => (d: PauseBoardData): PauseBoardData => ({
+  const keyOf = (t: PosTicket) => `${data.settings.ticketPrefix}-${t.number}`
+  const replaceTicket = (t: PosTicket) => (d: PosBoardData): PosBoardData => ({
     ...d,
     tickets: d.tickets.map((x) => (x.id === t.id ? t : x)),
   })
@@ -188,11 +188,11 @@ export function usePauseBoard() {
         const t = await api.createTicket(input)
         return (d) => ({ ...d, tickets: [...d.tickets, t] })
       }),
-    saveTicket: (ticket: PauseTicket, input: TicketInput) =>
+    saveTicket: (ticket: PosTicket, input: TicketInput) =>
       run(`Couldn’t save ${keyOf(ticket)}`, `ticket:${ticket.id}`, async () => replaceTicket(await api.updateTicket(ticket.id, input))),
-    moveTicket: (ticket: PauseTicket, stageId: string) =>
+    moveTicket: (ticket: PosTicket, stageId: string) =>
       run(`Couldn’t move ${keyOf(ticket)}`, `ticket:${ticket.id}`, async () => replaceTicket(await api.moveTicket(ticket.id, stageId))),
-    removeTicket: (ticket: PauseTicket) =>
+    removeTicket: (ticket: PosTicket) =>
       run(`Couldn’t delete ${keyOf(ticket)}`, `ticket:${ticket.id}`, async () => {
         await api.deleteTicket(ticket.id)
         return (d) => ({ ...d, tickets: d.tickets.filter((x) => x.id !== ticket.id) })
@@ -206,4 +206,4 @@ export function usePauseBoard() {
   }
 }
 
-export type PauseBoardApi = ReturnType<typeof usePauseBoard>
+export type PosBoardApi = ReturnType<typeof usePosBoard>
