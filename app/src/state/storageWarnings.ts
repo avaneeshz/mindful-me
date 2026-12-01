@@ -14,21 +14,31 @@ export interface StorageWarningInput {
   oldestPendingAt: number | null
   now: number
   ledgerSaveFailed: boolean
+  /** The device is nearly full (see `isLowSpace`). Matters even with nothing waiting: the sign-in itself needs room. */
+  lowSpace?: boolean
   persistence: Persistence
   /** Safari-style storage clean-up applies (see `isStorageEvictionRisk`). */
   evictionRisk: boolean
 }
 
 export interface StorageWarning {
-  id: 'cannot-save' | 'long-unsynced' | 'not-protected'
+  id: 'cannot-save' | 'long-unsynced' | 'not-protected' | 'low-space'
   severity: 'urgent' | 'notice'
   title: string
   body: string
 }
 
 export function storageWarnings(input: StorageWarningInput): StorageWarning[] {
-  if (input.pendingCount === 0) return []
   const warnings: StorageWarning[] = []
+  if (input.lowSpace) {
+    warnings.push({
+      id: 'low-space',
+      severity: 'notice',
+      title: 'This device is almost out of space',
+      body: 'When there is no room left, the browser can stop saving your sign-in and any changes waiting to sync, which signs you out and can lose them. Free up some space on this device, or add the app to your Home Screen.',
+    })
+  }
+  if (input.pendingCount === 0) return warnings
 
   if (input.ledgerSaveFailed) {
     warnings.push({

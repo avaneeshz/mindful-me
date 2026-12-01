@@ -18,11 +18,13 @@ import {
   mapOAuthCallbackError,
   signInWithPassword,
   signOut as signOutRequest,
+  readSessionWithRetry,
   signUpWithPassword,
   startGoogleSignIn,
   type AuthOutcome,
 } from '@/lib/auth'
 import { parseAuthCallback, type AuthCallback } from '@/lib/authRedirect'
+import { describeStorageRoom, flushAuthDiagnostics, recordAuthEvent } from '@/lib/authDiagnostics'
 
 export type AuthStatus = 'loading' | 'signedOut' | 'signedIn'
 
@@ -63,6 +65,12 @@ export function resolveGateView(configured: boolean, status: AuthStatus): 'loadi
   if (status === 'signedIn') return 'app'
   if (status === 'loading') return 'loading'
   return 'authScreen'
+}
+
+/** Keeps the same object when nothing changed, so a routine renewal doesn't re-run every effect that watches `user`. */
+function sameUser(previous: AuthUser | null, next: { id: string; email?: string | null }): AuthUser {
+  const candidate = toAuthUser(next)
+  return previous && previous.id === candidate.id && previous.email === candidate.email ? previous : candidate
 }
 
 function toAuthUser(user: { id: string; email?: string | null }): AuthUser {
@@ -109,27 +117,48 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         })
       : Promise.resolve()
 
-    ready.then(() => supabase!.auth.getSession()).then(({ data }) => {
-      if (cancelled) return
-      if (data.session) {
-        setUser(toAuthUser(data.session.user))
-        setStatus('signedIn')
-      } else {
+    ready
+      .then(() => readSessionWithRetry(() => supabase!.auth.getSession()))
+      .then(async (result) => {
+        if (cancelled) return
+        if (result.session) {
+          setUser((previous) => sameUser(previous, result.session!.user))
+          setStatus('signedIn')
+          return
+        }
+        if (result.failed) {
+          // Couldn't find out — say why, so a sign-in prompt that follows is explained in the log.
+          recordAuthEvent('Could not read the saved session, so the sign-in screen was shown', {
+            attempts: result.attempts,
+            error: result.lastError,
+            storage: await describeStorageRoom(),
+          })
+        } else {
+          recordAuthEvent('No saved session was found on this device', { storage: await describeStorageRoom() }, 'info')
+        }
+        if (cancelled) return
         setStatus('signedOut')
-      }
-    })
+      })
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
+    } = supabase.auth.onAuthStateChange((event, session) => {
       if (cancelled) return
       if (session) {
-        setUser(toAuthUser(session.user))
+        setUser((previous) => sameUser(previous, session.user))
         setStatus('signedIn')
-      } else {
-        setUser(null)
-        setStatus('signedOut')
+        return
       }
+      // Only a real sign-out (or a refused renewal, which the library reports as one) ends the
+      // session. A null session on any other event — e.g. the start-up read while a renewal is
+      // still in flight — is "not known yet", and the start-up read above settles that itself.
+      if (event !== 'SIGNED_OUT') {
+        recordAuthEvent(`Ignored an empty session on "${event}"`, { event }, 'info')
+        return
+      }
+      recordAuthEvent('Signed out', { event }, 'info')
+      setUser(null)
+      setStatus('signedOut')
     })
 
     return () => {
@@ -149,6 +178,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setPendingWritesUser(owner)
     // Ask the browser to protect this device's saved data from automatic clean-up.
     if (owner) void requestPersistentStorage()
+    // Anything noted about why the sign-in screen appeared goes into this person's log.
+    if (user) flushAuthDiagnostics()
   }, [user])
 
   const signIn = useCallback(signInWithPassword, [])

@@ -17,14 +17,23 @@ export type Persistence = 'granted' | 'denied' | 'unsupported' | 'unknown'
 export interface StorageHealth {
   persistence: Persistence
   ledgerSaveFailed: boolean
+  /** The device has little room left for this app (from the browser's own estimate), so saves may start failing. */
+  lowSpace: boolean
 }
 
-let health: StorageHealth = { persistence: 'unknown', ledgerSaveFailed: false }
+/** Under this much room left — or over 90% used — the device counts as nearly full. */
+export const LOW_SPACE_FREE_BYTES = 50 * 1024 * 1024
+
+export function isLowSpace(usage: number, quota: number): boolean {
+  return quota > 0 && (quota - usage < LOW_SPACE_FREE_BYTES || usage / quota >= 0.9)
+}
+
+let health: StorageHealth = { persistence: 'unknown', ledgerSaveFailed: false, lowSpace: false }
 const listeners = new Set<() => void>()
 
 function update(patch: Partial<StorageHealth>): void {
   const next = { ...health, ...patch }
-  if (next.persistence === health.persistence && next.ledgerSaveFailed === health.ledgerSaveFailed) return
+  if (next.persistence === health.persistence && next.ledgerSaveFailed === health.ledgerSaveFailed && next.lowSpace === health.lowSpace) return
   health = next
   for (const listener of listeners) listener()
 }
@@ -39,6 +48,7 @@ export function setLedgerSaveFailed(failed: boolean): void {
  * it is "no". Safe to call repeatedly.
  */
 export async function requestPersistentStorage(): Promise<void> {
+  await checkStorageRoom()
   try {
     if (typeof navigator === 'undefined' || !navigator.storage?.persist) {
       update({ persistence: 'unsupported' })
@@ -55,6 +65,17 @@ export async function requestPersistentStorage(): Promise<void> {
   }
 }
 
+/** Asks the browser how full this device's app storage is, and records whether it is nearly full. */
+export async function checkStorageRoom(): Promise<void> {
+  try {
+    const estimate = await navigator.storage?.estimate?.()
+    if (!estimate || estimate.usage === undefined || estimate.quota === undefined) return
+    update({ lowSpace: isLowSpace(estimate.usage, estimate.quota) })
+  } catch {
+    // The browser can't say; stay quiet.
+  }
+}
+
 export function subscribeStorageHealth(listener: () => void): () => void {
   listeners.add(listener)
   return () => listeners.delete(listener)
@@ -66,5 +87,5 @@ export function getStorageHealth(): StorageHealth {
 
 /** Test seam. */
 export function resetStorageHealthForTests(): void {
-  health = { persistence: 'unknown', ledgerSaveFailed: false }
+  health = { persistence: 'unknown', ledgerSaveFailed: false, lowSpace: false }
 }

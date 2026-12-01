@@ -1,6 +1,8 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { loggedFetch } from '@/lib/loggedFetch'
 import { withFrameHeader } from '@/lib/frameFetch'
+import { createSessionStorage } from '@/lib/storage'
+import { recordAuthEvent } from '@/lib/authDiagnostics'
 
 /**
  * Local-first (rule 6): the app must work fully offline / with no backend
@@ -21,6 +23,8 @@ export const supabase: SupabaseClient | null = supabaseConfigured
       global: { fetch: withFrameHeader(loggedFetch) },
       auth: {
         persistSession: true,
+        // Keeps the session when the device is nearly full (see `createSessionStorage`).
+        storage: createSessionStorage((_key, reason) => recordAuthEvent(reason)),
         autoRefreshToken: true,
         // PKCE for "Continue with Google": the callback carries a `?code=`
         // that `lib/auth.ts#completeOAuthSignIn` exchanges explicitly. Auto

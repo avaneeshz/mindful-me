@@ -176,3 +176,38 @@ export async function signOut(): Promise<void> {
   if (!supabase) return
   await supabase.auth.signOut()
 }
+
+export interface SessionReadResult<S> {
+  session: S | null
+  /** True when the answer is "couldn't find out" rather than "there is no session". */
+  failed: boolean
+  attempts: number
+  lastError: string | null
+}
+
+/**
+ * Reads the stored session, and tries again when the read itself fails (a
+ * renewal cut short by the browser freezing the page, a lock held by another
+ * tab, a dropped connection). "No session" is only believed when the read
+ * succeeded: a failed read must never look like a sign-out, because the
+ * stored session is usually still good and the next attempt finds it.
+ */
+export async function readSessionWithRetry<S>(
+  read: () => Promise<{ data: { session: S | null }; error: { message: string } | null }>,
+  retryDelaysMs: readonly number[] = [400, 1200, 3000],
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+): Promise<SessionReadResult<S>> {
+  let lastError: string | null = null
+  for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
+    try {
+      const { data, error } = await read()
+      if (data.session) return { session: data.session, failed: false, attempts: attempt + 1, lastError: null }
+      if (!error) return { session: null, failed: false, attempts: attempt + 1, lastError: null }
+      lastError = error.message
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : String(error)
+    }
+    if (attempt < retryDelaysMs.length) await sleep(retryDelaysMs[attempt])
+  }
+  return { session: null, failed: true, attempts: retryDelaysMs.length + 1, lastError }
+}

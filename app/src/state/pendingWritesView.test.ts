@@ -46,3 +46,14 @@ describe('makeOneDue', () => {
     expect(q[1].nextAttemptAt).toBe(99)
   })
 })
+
+describe('a change made in another frame', () => {
+  it('says which frame it waits for instead of claiming it is being sent', () => {
+    const row = describePendingWrite(write({ frame: 3 }), 0, 1)
+    expect(row.reason).toBe('Made in Frame 3. It is sent when you open Frame 3.')
+  })
+  it('reads as normal in its own frame, and entries from before frames existed read as Frame 1', () => {
+    expect(describePendingWrite(write({ frame: 2 }), 0, 2).reason).toBe('Saved on this device and being sent.')
+    expect(describePendingWrite(write(), 0, 1).reason).toBe('Saved on this device and being sent.')
+  })
+})

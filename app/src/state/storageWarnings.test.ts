@@ -29,4 +29,9 @@ describe('storageWarnings', () => {
     expect(ids({ persistence: 'unsupported' })).toEqual(['not-protected'])
     expect(ids({ persistence: 'unknown' })).toEqual([])
   })
+  it('warns that the device is nearly full even when nothing is waiting to sync', () => {
+    expect(ids({ pendingCount: 0, oldestPendingAt: null, lowSpace: true })).toEqual(['low-space'])
+    expect(ids({ lowSpace: true, ledgerSaveFailed: true })).toEqual(['low-space', 'cannot-save'])
+    expect(ids({ lowSpace: false })).toEqual([])
+  })
 })

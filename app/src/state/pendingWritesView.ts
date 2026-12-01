@@ -1,4 +1,5 @@
 import { formatDetail } from '@/domain/activityLog'
+import { getFrame } from '@/lib/frame'
 import type { PendingWrite } from './pendingWritesQueue'
 
 /**
@@ -27,10 +28,14 @@ function waitText(ms: number): string {
   return minutes === 1 ? '1 minute' : `${minutes} minutes`
 }
 
-export function describePendingWrite(write: PendingWrite, now: number): PendingWriteRow {
+export function describePendingWrite(write: PendingWrite, now: number, currentFrame: number = getFrame()): PendingWriteRow {
   const state: PendingWriteState = write.permanent ? 'rejected' : write.attempts > 0 ? 'retrying' : 'sending'
-  const reason =
-    state === 'rejected'
+  const writeFrame = write.frame ?? 1
+  // Rows are kept per frame, so a change is only sent while its own frame is open.
+  const waitingForFrame = writeFrame !== currentFrame && !write.permanent
+  const reason = waitingForFrame
+    ? `Made in Frame ${writeFrame}. It is sent when you open Frame ${writeFrame}.`
+    : state === 'rejected'
       ? 'The server refused this change, so it will not be retried on its own. Retry it, or discard it and make the change again.'
       : state === 'retrying'
         ? `The server did not accept it yet (tried ${write.attempts} ${write.attempts === 1 ? 'time' : 'times'}). Trying again in ${waitText(write.nextAttemptAt - now)}.`
@@ -41,8 +46,8 @@ export function describePendingWrite(write: PendingWrite, now: number): PendingW
 const ORDER: Record<PendingWriteState, number> = { rejected: 0, retrying: 1, sending: 2 }
 
 /** Refused changes first (they need a decision), then the rest, oldest first. */
-export function pendingWriteRows(writes: readonly PendingWrite[], now: number): PendingWriteRow[] {
+export function pendingWriteRows(writes: readonly PendingWrite[], now: number, currentFrame: number = getFrame()): PendingWriteRow[] {
   return writes
-    .map((write) => describePendingWrite(write, now))
+    .map((write) => describePendingWrite(write, now, currentFrame))
     .sort((a, b) => ORDER[a.state] - ORDER[b.state] || a.createdAt - b.createdAt)
 }

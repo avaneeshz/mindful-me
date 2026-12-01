@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mapAuthErrorMessage, MIN_PASSWORD_LENGTH, NETWORK_ERROR_MESSAGE, validateEmail, validatePassword } from './auth'
+import { mapAuthErrorMessage, MIN_PASSWORD_LENGTH, NETWORK_ERROR_MESSAGE, readSessionWithRetry, validateEmail, validatePassword } from './auth'
 
 describe('validateEmail', () => {
   it('rejects an empty or whitespace-only value', () => {
@@ -107,5 +107,32 @@ describe('mapAuthErrorMessage', () => {
     expect(mapAuthErrorMessage('')).toBe('Something went wrong. Please try again.')
     expect(mapAuthErrorMessage(null)).toBe('Something went wrong. Please try again.')
     expect(mapAuthErrorMessage(undefined)).toBe('Something went wrong. Please try again.')
+  })
+})
+
+describe('readSessionWithRetry', () => {
+  const noWait = async () => {}
+  const ok = (session: string | null) => async () => ({ data: { session }, error: null })
+
+  it('returns the session at once when there is one', async () => {
+    const result = await readSessionWithRetry(ok('s'), [1, 1], noWait)
+    expect(result).toMatchObject({ session: 's', failed: false, attempts: 1 })
+  })
+  it('believes "no session" only when the read itself succeeded', async () => {
+    const result = await readSessionWithRetry(ok(null), [1, 1], noWait)
+    expect(result).toMatchObject({ session: null, failed: false, attempts: 1 })
+  })
+  it('retries a failed read and uses the session the next attempt finds', async () => {
+    let calls = 0
+    const result = await readSessionWithRetry(
+      async () => (++calls < 3 ? { data: { session: null }, error: { message: 'lock timeout' } } : { data: { session: 's' }, error: null }),
+      [1, 1],
+      noWait,
+    )
+    expect(result).toMatchObject({ session: 's', failed: false, attempts: 3 })
+  })
+  it('treats a thrown read as a failure and reports "failed", not "signed out", once retries run out', async () => {
+    const result = await readSessionWithRetry(async () => { throw new Error('network') }, [1, 1], noWait)
+    expect(result).toMatchObject({ session: null, failed: true, attempts: 3, lastError: 'network' })
   })
 })
