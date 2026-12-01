@@ -23,7 +23,7 @@ export const SHOW_DURATION_STEPPER_FALLBACK = false
 export const VOICE_DICTATION_ENABLED = true
 
 /**
- * Pause (the workflow board module, `modules/pause`). Off hides the sidebar entry
+ * POS (the workflow board module, `modules/pos`). Off hides the sidebar entry
  * and the route; the tables stay untouched.
  */
-export const PAUSE_ENABLED = true
+export const POS_ENABLED = true

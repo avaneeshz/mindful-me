@@ -3,7 +3,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
-/** The one dialog shell Pause uses: same look as the app's ConfirmDialog, sized for forms. */
+/** The one dialog shell POS uses: same look as the app's ConfirmDialog, sized for forms. */
 export function Modal({
   open,
   onClose,

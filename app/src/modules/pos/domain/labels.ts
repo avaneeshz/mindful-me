@@ -1,6 +1,6 @@
-import type { FieldKey, PauseSettings } from './types'
+import type { FieldKey, PosSettings } from './types'
 
-export const DEFAULT_TICKET_PREFIX = 'PAUSE'
+export const DEFAULT_TICKET_PREFIX = 'POS'
 export const LABEL_MAX = 40
 
 export const DEFAULT_FIELD_LABELS: Record<FieldKey, string> = {
@@ -18,14 +18,14 @@ export const DEFAULT_FIELD_LABELS: Record<FieldKey, string> = {
   stage: 'Stage',
 }
 
-export const EMPTY_SETTINGS: PauseSettings = { ticketPrefix: DEFAULT_TICKET_PREFIX, fieldLabels: {} }
+export const EMPTY_SETTINGS: PosSettings = { ticketPrefix: DEFAULT_TICKET_PREFIX, fieldLabels: {} }
 
-export function labelFor(settings: PauseSettings, key: FieldKey): string {
+export function labelFor(settings: PosSettings, key: FieldKey): string {
   const custom = settings.fieldLabels[key]?.trim()
   return custom ? custom : DEFAULT_FIELD_LABELS[key]
 }
 
-/** The unique id shown on a ticket, e.g. PAUSE-12. */
+/** The unique id shown on a ticket, e.g. POS-12. */
 export function ticketKey(prefix: string, number: number): string {
   return `${prefix || DEFAULT_TICKET_PREFIX}-${number}`
 }
@@ -35,8 +35,8 @@ export function isValidPrefix(value: string): boolean {
 }
 
 /** Keeps only known keys with a non-blank, trimmed, length-capped label that differs from the default. */
-export function cleanFieldLabels(raw: unknown): PauseSettings['fieldLabels'] {
-  const out: PauseSettings['fieldLabels'] = {}
+export function cleanFieldLabels(raw: unknown): PosSettings['fieldLabels'] {
+  const out: PosSettings['fieldLabels'] = {}
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
   for (const key of Object.keys(DEFAULT_FIELD_LABELS) as FieldKey[]) {
     const value = (raw as Record<string, unknown>)[key]

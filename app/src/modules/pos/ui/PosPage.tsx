@@ -1,18 +1,18 @@
 import { useMemo, useState } from 'react'
 import { AlertTriangle, Loader2, Plus, RefreshCw, Settings2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { usePauseBoard } from '../data/usePauseBoard'
+import { usePosBoard } from '../data/usePosBoard'
 import { sortedCategories, visibleTickets } from '../domain/board'
 import { labelFor } from '../domain/labels'
-import type { PauseCategory, PauseStage, PauseTicket } from '../domain/types'
+import type { PosCategory, PosStage, PosTicket } from '../domain/types'
 import { Board } from './Board'
 import { CustomizeDialog, type CustomizeTab } from './CustomizeDialog'
 import { NoticeStack } from './NoticeStack'
 import { TicketDialog, type TicketDialogTarget } from './TicketDialog'
 import { WorkTypeFilter } from './WorkTypeFilter'
 
-export function PausePage() {
-  const board = usePauseBoard()
+export function PosPage() {
+  const board = usePosBoard()
   const { state, pending } = board
   const [hiddenTypes, setHiddenTypes] = useState<ReadonlySet<string>>(new Set())
   const [ticketTarget, setTicketTarget] = useState<TicketDialogTarget | null>(null)
@@ -32,8 +32,8 @@ export function PausePage() {
     <div className="flex flex-col gap-lg pb-5xl pt-lg">
       <header className="flex flex-wrap items-end justify-between gap-md">
         <div>
-          <h1 className="text-h1 font-semibold text-ink">Pause</h1>
-          <p className="mt-xs text-body text-ink-dim">Your workflow board. Everything here is saved to the server.</p>
+          <h1 className="text-h1 font-semibold text-ink">POS</h1>
+          <p className="mt-xs text-body text-ink-dim">Product Operating System — your workflow board. Everything here is saved to the server.</p>
         </div>
         {data ? (
           <div className="flex flex-wrap items-center gap-sm">
@@ -111,9 +111,9 @@ export function PausePage() {
             categories={categories}
             pending={pending}
             canCreate={data.workTypes.length > 0}
-            onNewTicket={(category: PauseCategory) => setTicketTarget({ kind: 'create', categoryId: category.id })}
-            onOpenTicket={(ticket: PauseTicket) => setTicketTarget({ kind: 'edit', ticket })}
-            onMoveTicket={(ticket: PauseTicket, stage: PauseStage) => void board.moveTicket(ticket, stage.id)}
+            onNewTicket={(category: PosCategory) => setTicketTarget({ kind: 'create', categoryId: category.id })}
+            onOpenTicket={(ticket: PosTicket) => setTicketTarget({ kind: 'edit', ticket })}
+            onMoveTicket={(ticket: PosTicket, stage: PosStage) => void board.moveTicket(ticket, stage.id)}
             onCustomize={() => setCustomizeTab('board')}
           />
         </>

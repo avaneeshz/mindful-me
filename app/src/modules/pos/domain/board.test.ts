@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { adjacentStage, moveId, toggleHidden, visibleTickets } from './board'
 import { cleanFieldLabels, labelFor, ticketKey } from './labels'
-import type { PauseStage, PauseTicket } from './types'
+import type { PosStage, PosTicket } from './types'
 
-const t = (id: string, workTypeId: string) => ({ id, workTypeId }) as PauseTicket
+const t = (id: string, workTypeId: string) => ({ id, workTypeId }) as PosTicket
 
 describe('type-of-work filter', () => {
   const tickets = [t('1', 'a'), t('2', 'b'), t('3', 'c')]
@@ -30,7 +30,7 @@ describe('moveId', () => {
 })
 
 describe('adjacentStage', () => {
-  const stages = [{ id: 's1' }, { id: 's2' }] as PauseStage[]
+  const stages = [{ id: 's1' }, { id: 's2' }] as PosStage[]
   it('steps and stops at the ends', () => {
     expect(adjacentStage(stages, 's1', 1)?.id).toBe('s2')
     expect(adjacentStage(stages, 's1', -1)).toBeNull()

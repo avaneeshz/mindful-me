@@ -10,7 +10,7 @@ import {
   Lightbulb,
   Menu,
   Package,
-  Pause,
+  Kanban,
   Palette,
   PanelLeftClose,
   PieChart,
@@ -22,7 +22,7 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useInterfaceMode } from '@/state/InterfaceContext'
-import { PAUSE_ENABLED } from '@/lib/featureFlags'
+import { POS_ENABLED } from '@/lib/featureFlags'
 
 /**
  * PORTED AS-IS — explicitly frozen and out of scope for this redesign.
@@ -54,8 +54,8 @@ const NAV_TODAY: NavEntry[] = [
  */
 const NAV_NOTES: NavEntry[] = [
   { label: 'Opportunities', icon: Lightbulb },
-  // Pause took over the fifth slot (formerly the placeholder "Chits"). Behind PAUSE_ENABLED.
-  PAUSE_ENABLED ? { label: 'Pause', icon: Pause, to: '/pause' } : { label: 'Chits', icon: StickyNote },
+  // POS took over the fifth slot (formerly the placeholder "Chits"). Behind POS_ENABLED.
+  POS_ENABLED ? { label: 'POS', icon: Kanban, to: '/pos' } : { label: 'Chits', icon: StickyNote },
 ]
 
 const NAV_REST: NavEntry[] = [

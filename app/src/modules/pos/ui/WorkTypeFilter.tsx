@@ -3,7 +3,7 @@ import { Check, ChevronDown, Settings2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { sortedWorkTypes, toggleHidden } from '../domain/board'
-import type { PauseWorkType } from '../domain/types'
+import type { PosWorkType } from '../domain/types'
 
 /** The toggle at the top of the board: pick which types of work are on screen (any combination). */
 export function WorkTypeFilter({
@@ -14,7 +14,7 @@ export function WorkTypeFilter({
   onManage,
 }: {
   label: string
-  workTypes: PauseWorkType[]
+  workTypes: PosWorkType[]
   hidden: ReadonlySet<string>
   onChange: (next: Set<string>) => void
   onManage: () => void

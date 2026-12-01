@@ -3,24 +3,24 @@ import { ChevronDown, Plus } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { adjacentStage, stagesOf, ticketsInStage } from '../domain/board'
-import type { PauseBoardData, PauseCategory, PauseStage, PauseTicket } from '../domain/types'
+import type { PosBoardData, PosCategory, PosStage, PosTicket } from '../domain/types'
 import { TicketCard } from './TicketCard'
 
 interface BoardProps {
-  data: PauseBoardData
+  data: PosBoardData
   /** Tickets after the type-of-work filter. */
-  tickets: PauseTicket[]
-  categories: PauseCategory[]
+  tickets: PosTicket[]
+  categories: PosCategory[]
   pending: ReadonlySet<string>
   canCreate: boolean
-  onNewTicket: (category: PauseCategory) => void
-  onOpenTicket: (ticket: PauseTicket) => void
-  onMoveTicket: (ticket: PauseTicket, stage: PauseStage) => void
+  onNewTicket: (category: PosCategory) => void
+  onOpenTicket: (ticket: PosTicket) => void
+  onMoveTicket: (ticket: PosTicket, stage: PosStage) => void
   onCustomize: () => void
 }
 
 export function Board({ data, tickets, categories, pending, canCreate, onNewTicket, onOpenTicket, onMoveTicket, onCustomize }: BoardProps) {
-  const [dragging, setDragging] = useState<PauseTicket | null>(null)
+  const [dragging, setDragging] = useState<PosTicket | null>(null)
   const typeName = (id: string) => data.workTypes.find((t) => t.id === id)?.name ?? 'Unknown type'
 
   return (
@@ -64,24 +64,24 @@ function Lane({
   onDragEnd,
   onCustomize,
 }: {
-  category: PauseCategory
-  stages: PauseStage[]
-  tickets: PauseTicket[]
+  category: PosCategory
+  stages: PosStage[]
+  tickets: PosTicket[]
   prefix: string
   typeName: (id: string) => string
   pending: ReadonlySet<string>
-  dragging: PauseTicket | null
+  dragging: PosTicket | null
   canCreate: boolean
   onNewTicket: () => void
-  onOpenTicket: (t: PauseTicket) => void
-  onMoveTicket: (t: PauseTicket, s: PauseStage) => void
-  onDragStart: (t: PauseTicket) => void
+  onOpenTicket: (t: PosTicket) => void
+  onMoveTicket: (t: PosTicket, s: PosStage) => void
+  onDragStart: (t: PosTicket) => void
   onDragEnd: () => void
   onCustomize: () => void
 }) {
   const [open, setOpen] = useState(true)
   const [overStage, setOverStage] = useState<string | null>(null)
-  const bodyId = `pause-lane-${category.id}`
+  const bodyId = `pos-lane-${category.id}`
 
   return (
     <section aria-label={category.name} className="rounded-lg border border-line bg-surface-2/40">

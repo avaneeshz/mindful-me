@@ -1,26 +1,26 @@
 /** Dates are plain calendar days as 'YYYY-MM-DD' (no time, no zone). */
 export type IsoDate = string
 
-export interface PauseCategory {
+export interface PosCategory {
   id: string
   name: string
   sortOrder: number
 }
 
-export interface PauseStage {
+export interface PosStage {
   id: string
   categoryId: string
   name: string
   sortOrder: number
 }
 
-export interface PauseWorkType {
+export interface PosWorkType {
   id: string
   name: string
   sortOrder: number
 }
 
-export interface PauseTicket {
+export interface PosTicket {
   id: string
   /** Per-user running number; shown as PREFIX-number. */
   number: number
@@ -44,7 +44,7 @@ export interface PauseTicket {
 }
 
 /** What the ticket form edits and what a save sends. */
-export type TicketInput = Omit<PauseTicket, 'id' | 'number' | 'realDays' | 'createdAt' | 'updatedAt'>
+export type TicketInput = Omit<PosTicket, 'id' | 'number' | 'realDays' | 'createdAt' | 'updatedAt'>
 
 export const FIELD_KEYS = [
   'assignedBy',
@@ -62,15 +62,15 @@ export const FIELD_KEYS = [
 ] as const
 export type FieldKey = (typeof FIELD_KEYS)[number]
 
-export interface PauseSettings {
+export interface PosSettings {
   ticketPrefix: string
   fieldLabels: Partial<Record<FieldKey, string>>
 }
 
-export interface PauseBoardData {
-  categories: PauseCategory[]
-  stages: PauseStage[]
-  workTypes: PauseWorkType[]
-  tickets: PauseTicket[]
-  settings: PauseSettings
+export interface PosBoardData {
+  categories: PosCategory[]
+  stages: PosStage[]
+  workTypes: PosWorkType[]
+  tickets: PosTicket[]
+  settings: PosSettings
 }
