@@ -14,21 +14,35 @@ export interface StorageWarningInput {
   oldestPendingAt: number | null
   now: number
   ledgerSaveFailed: boolean
+  /** A write of the user's own entries to this device was refused (storage full or blocked). */
+  deviceStorageFull?: boolean
   persistence: Persistence
   /** Safari-style storage clean-up applies (see `isStorageEvictionRisk`). */
   evictionRisk: boolean
 }
 
 export interface StorageWarning {
-  id: 'cannot-save' | 'long-unsynced' | 'not-protected'
+  id: 'cannot-save' | 'storage-full' | 'long-unsynced' | 'not-protected'
   severity: 'urgent' | 'notice'
   title: string
   body: string
 }
 
 export function storageWarnings(input: StorageWarningInput): StorageWarning[] {
-  if (input.pendingCount === 0) return []
   const warnings: StorageWarning[] = []
+
+  // Shown even with nothing waiting to sync: the refused write is itself the news,
+  // and this is the only place the person learns an entry may not be kept.
+  if (input.deviceStorageFull && !input.ledgerSaveFailed) {
+    warnings.push({
+      id: 'storage-full',
+      severity: 'urgent',
+      title: 'This device is out of storage',
+      body: 'Your latest entry may not be kept if you reload or close the app. Free up space on this device (clearing this site’s data in Safari settings also works), then log it again.',
+    })
+  }
+
+  if (input.pendingCount === 0) return warnings
 
   if (input.ledgerSaveFailed) {
     warnings.push({

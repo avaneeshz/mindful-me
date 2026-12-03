@@ -17,20 +17,37 @@ export type Persistence = 'granted' | 'denied' | 'unsupported' | 'unknown'
 export interface StorageHealth {
   persistence: Persistence
   ledgerSaveFailed: boolean
+  /** A write of the user's own entries to this device was refused (storage full or blocked). */
+  deviceStorageFull: boolean
 }
 
-let health: StorageHealth = { persistence: 'unknown', ledgerSaveFailed: false }
+let health: StorageHealth = { persistence: 'unknown', ledgerSaveFailed: false, deviceStorageFull: false }
+/** Which stores last failed to write; the flag stays up while any of them is still failing. */
+const failingStores = new Set<string>()
 const listeners = new Set<() => void>()
 
 function update(patch: Partial<StorageHealth>): void {
   const next = { ...health, ...patch }
-  if (next.persistence === health.persistence && next.ledgerSaveFailed === health.ledgerSaveFailed) return
+  if (
+    next.persistence === health.persistence &&
+    next.ledgerSaveFailed === health.ledgerSaveFailed &&
+    next.deviceStorageFull === health.deviceStorageFull
+  ) {
+    return
+  }
   health = next
   for (const listener of listeners) listener()
 }
 
 export function setLedgerSaveFailed(failed: boolean): void {
   update({ ledgerSaveFailed: failed })
+}
+
+/** Records whether the last write to `store` (a short name such as `day-cache`) landed on this device. */
+export function reportStoreWrite(store: string, ok: boolean): void {
+  if (ok) failingStores.delete(store)
+  else failingStores.add(store)
+  update({ deviceStorageFull: failingStores.size > 0 })
 }
 
 /**
@@ -66,5 +83,6 @@ export function getStorageHealth(): StorageHealth {
 
 /** Test seam. */
 export function resetStorageHealthForTests(): void {
-  health = { persistence: 'unknown', ledgerSaveFailed: false }
+  health = { persistence: 'unknown', ledgerSaveFailed: false, deviceStorageFull: false }
+  failingStores.clear()
 }
