@@ -1,4 +1,5 @@
 import { persistRequestMayPrompt } from './browserInfo'
+import { canUseDeviceStorage } from './storage'
 
 /**
  * How safe this device's storage is, as far as the browser lets us know.
@@ -19,9 +20,11 @@ export interface StorageHealth {
   ledgerSaveFailed: boolean
   /** A write of the user's own entries to this device was refused (storage full or blocked). */
   deviceStorageFull: boolean
+  /** The browser does not let the app keep any data (private tab, blocked cookies, content blocker). */
+  storageBlocked: boolean
 }
 
-let health: StorageHealth = { persistence: 'unknown', ledgerSaveFailed: false, deviceStorageFull: false }
+let health: StorageHealth = { persistence: 'unknown', ledgerSaveFailed: false, deviceStorageFull: false, storageBlocked: false }
 /** Which stores last failed to write; the flag stays up while any of them is still failing. */
 const failingStores = new Set<string>()
 const listeners = new Set<() => void>()
@@ -31,7 +34,8 @@ function update(patch: Partial<StorageHealth>): void {
   if (
     next.persistence === health.persistence &&
     next.ledgerSaveFailed === health.ledgerSaveFailed &&
-    next.deviceStorageFull === health.deviceStorageFull
+    next.deviceStorageFull === health.deviceStorageFull &&
+    next.storageBlocked === health.storageBlocked
   ) {
     return
   }
@@ -41,6 +45,11 @@ function update(patch: Partial<StorageHealth>): void {
 
 export function setLedgerSaveFailed(failed: boolean): void {
   update({ ledgerSaveFailed: failed })
+}
+
+/** Probes the browser's storage once the app starts, so a blocked browser is flagged before anything is lost. */
+export function checkDeviceStorage(): void {
+  update({ storageBlocked: !canUseDeviceStorage() })
 }
 
 /** Records whether the last write to `store` (a short name such as `day-cache`) landed on this device. */
@@ -83,6 +92,6 @@ export function getStorageHealth(): StorageHealth {
 
 /** Test seam. */
 export function resetStorageHealthForTests(): void {
-  health = { persistence: 'unknown', ledgerSaveFailed: false, deviceStorageFull: false }
+  health = { persistence: 'unknown', ledgerSaveFailed: false, deviceStorageFull: false, storageBlocked: false }
   failingStores.clear()
 }
