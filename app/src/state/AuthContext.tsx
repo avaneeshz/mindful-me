@@ -10,7 +10,7 @@ import {
 } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { setActivityLogUser } from '@/lib/activityLogger'
-import { requestPersistentStorage } from '@/lib/storageHealth'
+import { checkDeviceStorage, requestPersistentStorage } from '@/lib/storageHealth'
 import { setPendingWritesUser } from './pendingWrites'
 import { supabase, supabaseConfigured } from '@/lib/supabaseClient'
 import {
@@ -149,6 +149,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setPendingWritesUser(owner)
     // Ask the browser to protect this device's saved data from automatic clean-up.
     if (owner) void requestPersistentStorage()
+    checkDeviceStorage()
   }, [user])
 
   const signIn = useCallback(signInWithPassword, [])
