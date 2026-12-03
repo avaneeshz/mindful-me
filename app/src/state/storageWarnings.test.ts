@@ -10,6 +10,14 @@ describe('storageWarnings', () => {
   it('says nothing when everything is synced, whatever the browser state', () => {
     expect(ids({ pendingCount: 0, oldestPendingAt: null, ledgerSaveFailed: true, persistence: 'denied' })).toEqual([])
   })
+  it('warns that the device is out of storage even when nothing is waiting to sync', () => {
+    const [w] = storageWarnings({ ...base, pendingCount: 0, oldestPendingAt: null, deviceStorageFull: true })
+    expect(w).toMatchObject({ id: 'storage-full', severity: 'urgent' })
+    expect(w.body).toContain('Free up space')
+  })
+  it('does not show the storage-full notice twice when the waiting-changes warning already covers it', () => {
+    expect(ids({ ledgerSaveFailed: true, deviceStorageFull: true })).toEqual(['cannot-save'])
+  })
   it('says nothing for a few fresh changes in a protected browser', () => {
     expect(ids({})).toEqual([])
   })
