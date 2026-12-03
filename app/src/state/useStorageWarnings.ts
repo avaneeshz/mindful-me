@@ -21,6 +21,7 @@ export function useStorageWarnings(): StorageWarning[] {
         now,
         ledgerSaveFailed: health.ledgerSaveFailed,
         deviceStorageFull: health.deviceStorageFull,
+        storageBlocked: health.storageBlocked,
         persistence: health.persistence,
         evictionRisk: isStorageEvictionRisk(),
       }),

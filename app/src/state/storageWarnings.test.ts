@@ -15,6 +15,12 @@ describe('storageWarnings', () => {
     expect(w).toMatchObject({ id: 'storage-full', severity: 'urgent' })
     expect(w.body).toContain('Free up space')
   })
+  it('warns when the browser blocks storage entirely, replacing the storage-full notice', () => {
+    const w = storageWarnings({ ...base, pendingCount: 0, oldestPendingAt: null, storageBlocked: true, deviceStorageFull: true })
+    expect(w.map((x) => x.id)).toEqual(['storage-blocked'])
+    expect(w[0].severity).toBe('urgent')
+    expect(w[0].body).toContain('Private tab')
+  })
   it('does not show the storage-full notice twice when the waiting-changes warning already covers it', () => {
     expect(ids({ ledgerSaveFailed: true, deviceStorageFull: true })).toEqual(['cannot-save'])
   })

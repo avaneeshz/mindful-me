@@ -37,3 +37,20 @@ export function tryWriteStoredJSON(key: string, value: unknown): boolean {
     return false
   }
 }
+
+/**
+ * Whether this browser lets the app keep data at all: a private tab, "block all
+ * cookies" or a content blocker can make storage unreadable or unwritable.
+ * Writes and removes a throwaway key; never throws.
+ */
+export function canUseDeviceStorage(): boolean {
+  const key = 'mindful-me:storage-probe'
+  try {
+    window.localStorage.setItem(key, '1')
+    const ok = window.localStorage.getItem(key) === '1'
+    window.localStorage.removeItem(key)
+    return ok
+  } catch {
+    return false
+  }
+}
