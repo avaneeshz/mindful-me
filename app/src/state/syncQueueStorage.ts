@@ -1,3 +1,5 @@
+import { tryWriteStoredJSON } from '@/lib/storage'
+import { reportStoreWrite } from '@/lib/storageHealth'
 import type { SyncQueue } from './syncQueue'
 
 /**
@@ -27,10 +29,7 @@ export function loadSyncQueue(): SyncQueue {
 }
 
 export function saveSyncQueue(queue: SyncQueue): void {
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(queue))
-  } catch {
-    // In-memory queue state is still correct; only cross-reload durability is
-    // lost for this write — same tradeoff `saveLocalActivities` accepts.
-  }
+  // In-memory queue state is still correct if this fails; only cross-reload
+  // durability is lost, so the app tells the user instead of staying silent.
+  reportStoreWrite('sync-queue', tryWriteStoredJSON(STORAGE_KEY, queue))
 }

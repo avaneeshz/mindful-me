@@ -20,6 +20,7 @@ export function useStorageWarnings(): StorageWarning[] {
         oldestPendingAt: pending.length ? Math.min(...pending.map((w) => w.createdAt)) : null,
         now,
         ledgerSaveFailed: health.ledgerSaveFailed,
+        deviceStorageFull: health.deviceStorageFull,
         persistence: health.persistence,
         evictionRisk: isStorageEvictionRisk(),
       }),

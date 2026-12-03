@@ -1,6 +1,8 @@
 import type { ScheduledActivity } from '@/domain/types'
 import { mergeWindowIntoDay, splitByOwnerDay, WINDOW_DAY_OFFSETS } from '@/domain/windowAxis'
 import { localDateISO } from '@/lib/localTime'
+import { tryWriteStoredJSON } from '@/lib/storage'
+import { reportStoreWrite } from '@/lib/storageHealth'
 
 const STORAGE_PREFIX = 'mindful-me:board:'
 
@@ -30,12 +32,9 @@ export function loadLocalActivities(date: Date): ScheduledActivity[] | null {
 }
 
 export function saveLocalActivities(date: Date, activities: readonly ScheduledActivity[]): void {
-  try {
-    window.localStorage.setItem(keyFor(date), JSON.stringify(activities))
-  } catch {
-    // In-memory reducer state is still correct; only cross-reload durability
-    // is lost for this write.
-  }
+  // In-memory reducer state is still correct if this fails; only cross-reload
+  // durability is lost, so the app tells the user instead of staying silent.
+  reportStoreWrite('day-cache', tryWriteStoredJSON(keyFor(date), activities))
 }
 
 function dayAt(date: Date, offset: number): Date {
