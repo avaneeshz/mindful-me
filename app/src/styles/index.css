@@ -253,22 +253,12 @@
    are retired along with `StagingPane`/the old 3x3 tile grid; duration/
    quality/flags now live in `LogActivityModal`, an overlay, not a column).
 
-   `.tile-row`: PICKER-CUSTOM-1 generalized the tile count from a fixed 9 to
-   whatever a user's own `public.tiles` holds — a single non-wrapping flex
-   row (each tile squeezed to `1/N` of the width, no matter how narrow) is
-   exactly the "let a 10th tile overflow/squish" failure mode the brief
-   calls out, so this is a real CSS grid now instead: `auto-fill` lets it
-   reflow into as many rows as it needs, at ANY tile count, on ANY
-   viewport — never a fixed 3x3, never a single squeezed strip. `minmax`'s
-   lower bound is a real touch target size, so a tile is never so small it
-   stops being tappable; the upper `1fr` still lets 9-or-fewer tiles fill
-   the row edge-to-edge exactly as before (verified: 9 columns of `minmax
-   (72px, 1fr)` in a normal content width already exceeds 72px per column,
-   so today's 9-tile case reflows identically to the old single-row
-   layout). Each tile is still `flex-1 min-w-0` in TileRow.tsx — harmless
-   now that the PARENT is a grid, not a flex row, and kept rather than
-   removed so the tile's own internal layout (icon/label/progress-bar
-   stacking) is untouched.
+   `.tile-row`: a user's own `public.tiles`, any number of them, as a CSS
+   grid of at most 18 tiles per row (the 19th wraps to a second row, and so
+   on — see the rule below). Each tile is still `flex-1 min-w-0` in
+   TileRow.tsx — harmless now that the PARENT is a grid, not a flex row, and
+   kept so the tile's own internal layout (icon/label/progress-bar stacking)
+   is untouched.
 
    `.item-chip-row` (the tile popup's item chips) wraps onto further rows
    instead of scrolling sideways, so every item is visible without a hidden
@@ -276,7 +266,11 @@
    once it reaches the screen edge. */
 .tile-row {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(56px, 1fr));
+  /* At most 18 tiles to a row: the 19th starts a second row directly below, the 37th a third,
+     all on the same screen. The minimum width is never less than an 18th of the row, so a wide
+     screen can't fit a 19th into the first row; fewer tiles still stretch to fill it. The 56px
+     floor keeps a tile tappable on a narrow screen. */
+  grid-template-columns: repeat(auto-fit, minmax(max(56px, calc((100% - 17 * 8px) / 18 - 0.5px)), 1fr));
   gap: 8px;
 }
 
