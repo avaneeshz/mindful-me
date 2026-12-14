@@ -1,4 +1,4 @@
-import { supabase } from '@/lib/supabaseClient'
+import { supabase, supabaseForFrame } from '@/lib/supabaseClient'
 import type { ActivityField, ActivityFieldKind, ActivityFieldOption, FieldValues, StandardFieldKey } from '@/domain/activityFields'
 
 interface OptionRow {
@@ -55,9 +55,10 @@ function toResult(error: { message: string } | null, what: string): FieldWriteRe
 }
 
 /** Every field (with its options) on every one of this user's top-level activities (`public.list_activity_fields`). Null when the server can't be reached. */
-export async function apiListActivityFields(): Promise<ActivityField[] | null> {
-  if (!supabase) return null
-  const { data, error } = await supabase.rpc('list_activity_fields')
+export async function apiListActivityFields(frame?: number): Promise<ActivityField[] | null> {
+  const client = frame === undefined ? supabase : supabaseForFrame(frame)
+  if (!client) return null
+  const { data, error } = await client.rpc('list_activity_fields')
   if (error) {
     // eslint-disable-next-line no-console
     console.warn('[activityFields] list_activity_fields failed — staying on local data', error.message)

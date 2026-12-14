@@ -1,4 +1,4 @@
-import { supabase } from '@/lib/supabaseClient'
+import { supabase, supabaseForFrame } from '@/lib/supabaseClient'
 import type { ActivityRow } from '@/domain/pickerHierarchy'
 
 interface ActivityRowDb {
@@ -34,9 +34,10 @@ function fromRow(row: ActivityRowDb): ActivityRow {
 }
 
 /** This user's own full activity tree, flat (`public.list_activities()`) — `state/useActivityHierarchy.ts` turns it into a tree per tile via `domain/pickerHierarchy.ts`. Same null-on-failure contract as every other `api/*` list function here. */
-export async function apiListActivities(): Promise<ActivityRow[] | null> {
-  if (!supabase) return null
-  const { data, error } = await supabase.rpc('list_activities')
+export async function apiListActivities(frame?: number): Promise<ActivityRow[] | null> {
+  const client = frame === undefined ? supabase : supabaseForFrame(frame)
+  if (!client) return null
+  const { data, error } = await client.rpc('list_activities')
   if (error) {
     // eslint-disable-next-line no-console
     console.warn('[activityHierarchy] list_activities failed — staying on local data', error.message)
