@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ReflectionMappingPopover, type PendingReflectionMapping } from '@/components/ReflectionMappingPopover'
 import { ReflectionSection } from '@/components/ReflectionSection'
-import { ThemeFromSlot } from '@/components/ThemeFromSlot'
 import { Timeline } from '@/components/Timeline'
 import { SlotEditor } from '@/components/editor/SlotEditor'
 import { useBoard } from '@/state/BoardContext'
@@ -51,9 +50,6 @@ export function TodayPage() {
 
   return (
     <>
-      {/* Derives the light/dark theme from the selected slot; renders nothing. */}
-      <ThemeFromSlot />
-
       <div className="mt-xl ipad-land:mt-md">
         <EditSectionLabel section="timeline" className="mb-sm" />
         <EditLock>
