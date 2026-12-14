@@ -195,3 +195,37 @@ export async function apiSetActivityNoteLabels(id: string, first: string | null,
   }
   return true
 }
+
+export type CopyActivityResult = { ok: true } | { ok: false; reason: 'not_found' | 'invalid_target' | 'unreachable' }
+export type MoveActivityResult =
+  | { ok: true }
+  | { ok: false; reason: 'not_found' | 'invalid_target' | 'duplicate_name' | 'unreachable' }
+
+/**
+ * Deep-copies an activity (forms only — never its logged history) into a tile of the frame on
+ * screen. The source may belong to any of the user's frames. The server names the copy "Name (n)"
+ * when the name is already taken there (`public.copy_activity`).
+ */
+export async function apiCopyActivity(sourceId: string, tileId: string, newId: string): Promise<CopyActivityResult> {
+  if (!supabase) return { ok: false, reason: 'unreachable' }
+  const { error } = await supabase.rpc('copy_activity', { p_source_id: sourceId, p_tile_id: tileId, p_new_id: newId })
+  if (!error) return { ok: true }
+  if (error.message.includes('activity_not_found_or_not_owned')) return { ok: false, reason: 'not_found' }
+  if (error.message.includes('invalid_tile') || error.message.includes('invalid_parent')) return { ok: false, reason: 'invalid_target' }
+  // eslint-disable-next-line no-console
+  console.warn('[activityHierarchy] copy_activity failed', error.message)
+  return { ok: false, reason: 'unreachable' }
+}
+
+/** Moves a top-level activity to another tile of the same frame; its logged history goes with it (`public.move_activity`). */
+export async function apiMoveActivity(id: string, tileId: string): Promise<MoveActivityResult> {
+  if (!supabase) return { ok: false, reason: 'unreachable' }
+  const { error } = await supabase.rpc('move_activity', { p_id: id, p_tile_id: tileId })
+  if (!error) return { ok: true }
+  if (error.message.includes('activity_not_found_or_not_owned')) return { ok: false, reason: 'not_found' }
+  if (error.message.includes('invalid_tile') || error.message.includes('only_top_level')) return { ok: false, reason: 'invalid_target' }
+  if (error.message.includes('duplicate_')) return { ok: false, reason: 'duplicate_name' }
+  // eslint-disable-next-line no-console
+  console.warn('[activityHierarchy] move_activity failed', error.message)
+  return { ok: false, reason: 'unreachable' }
+}

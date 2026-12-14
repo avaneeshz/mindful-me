@@ -34,6 +34,8 @@ export interface UseActivityFieldsResult {
   renameOption: (fieldId: string, optionId: string, label: string) => FieldEditResult
   setOptionHidden: (fieldId: string, optionId: string, hidden: boolean) => void
   reorderOptions: (fieldId: string, orderedIds: string[]) => void
+  /** Re-reads every field from the server (after a server-side copy created some). */
+  reload: () => Promise<void>
 }
 
 const STANDARD_TITLES: Record<Exclude<StandardFieldKey, 'note_primary' | 'note_secondary'>, string> = {
@@ -335,5 +337,20 @@ export function useActivityFields(activities: readonly ActivityRow[] = []): UseA
     [send],
   )
 
-  return { fields, status, error, addField, renameField, setFieldHidden, reorderFields, addOption, renameOption, setOptionHidden, reorderOptions }
+  const reload = useCallback(async (): Promise<void> => {
+    const server = await apiListActivityFields()
+    if (!server) return
+    const pendingFields = getPendingIds('activityField')
+    const pendingOptions = getPendingIds('activityFieldOption')
+    setFields((prev) => {
+      const localById = new Map(prev.map((f) => [f.id, f]))
+      return reconcileList(prev, server, pendingFields.save, pendingFields.delete, (f) => f.id).map((f) => {
+        const local = localById.get(f.id)
+        if (!local) return f
+        return { ...f, options: reconcileList(local.options, f.options, pendingOptions.save, pendingOptions.delete, (o) => o.id) }
+      })
+    })
+  }, [])
+
+  return { fields, status, error, reload, addField, renameField, setFieldHidden, reorderFields, addOption, renameOption, setOptionHidden, reorderOptions }
 }

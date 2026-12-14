@@ -41,6 +41,7 @@ function data(fields: ActivityField[], over: Partial<UseActivityFieldsResult> = 
     renameOption: vi.fn(),
     setOptionHidden: vi.fn(),
     reorderOptions: vi.fn(),
+    reload: vi.fn(),
     ...over,
   }
 }

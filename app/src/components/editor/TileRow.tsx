@@ -1,6 +1,7 @@
-import { useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent } from 'react'
 import { EditableTileRow } from '@/components/editor/EditableTileRow'
-import { CheckCircle2, Circle, Info, X } from 'lucide-react'
+import { CheckCircle2, Circle, Copy, CornerDownRight, Info, MoreHorizontal, MoveRight, SquareCheck, X } from 'lucide-react'
+import * as Popover from '@radix-ui/react-popover'
 import * as Dialog from '@radix-ui/react-dialog'
 import { cardsForCategory, effectiveCategories, effectiveCategoryOrder } from '@/data/activities'
 import { isCardLocked, tileProgress, isTileLocked, type TileProgress } from '@/domain/disappear'
@@ -8,6 +9,15 @@ import type { ActivityCard, ActivityList, Category, CategoryId } from '@/domain/
 import { colorTintStyle } from '@/components/ui/colorStyles'
 import { cn } from '@/lib/utils'
 import { useActivityColors } from '@/state/useActivityColors'
+import { useActivityTransfer } from '@/state/useActivityTransfer'
+import {
+  ACTIVITY_DRAG_TYPE,
+  DropChoice,
+  DropTargets,
+  TileChooser,
+  TransferToolbar,
+  type TransferMode,
+} from '@/components/editor/ActivityTransferUI'
 
 /** e.g. "1 activity totalling 30 minutes", "2 activities totalling 30 minutes". */
 export function describeSlotContents(activityCount: number, usedMinutes: number): string {
@@ -69,6 +79,21 @@ function LoggingTileRow({
   const [draggingCard, setDraggingCard] = useState<string | null>(null)
   const [openCategory, setOpenCategory] = useState<CategoryId | null>(null)
   const colors = useActivityColors()
+  const transfer = useActivityTransfer()
+  const [selecting, setSelecting] = useState(false)
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
+  const [chooser, setChooser] = useState<{ mode: TransferMode; names: string[] } | null>(null)
+  const [pendingDrop, setPendingDrop] = useState<{ tileId: string; names: string[] } | null>(null)
+  const [menuFor, setMenuFor] = useState<string | null>(null)
+
+  // Each tile's list starts clean: nothing selected, no chooser, no menu.
+  useEffect(() => {
+    setSelecting(false)
+    setSelected(new Set())
+    setChooser(null)
+    setPendingDrop(null)
+    setMenuFor(null)
+  }, [openCategory])
 
   const categories = effectiveCategories()
   const categoryOrder = effectiveCategoryOrder()
@@ -78,6 +103,64 @@ function LoggingTileRow({
 
   function toggleTile(categoryId: CategoryId) {
     setOpenCategory((current) => (current === categoryId ? null : categoryId))
+  }
+
+  function toggleSelected(name: string) {
+    setSelected((current) => {
+      const next = new Set(current)
+      if (next.has(name)) next.delete(name)
+      else next.add(name)
+      return next
+    })
+  }
+
+  /** The activities an action applies to: every ticked one while selecting, otherwise just `name`. */
+  function targetNames(name: string): string[] {
+    return selecting && selected.has(name) ? [...selected] : [name]
+  }
+
+  function finishTransfer() {
+    setSelected(new Set())
+    setSelecting(false)
+    setChooser(null)
+    setPendingDrop(null)
+  }
+
+  async function chooseTile(targetTileId: string) {
+    if (!chooser || !openCategory) return
+    const { mode, names } = chooser
+    setChooser(null)
+    if (mode === 'move') await transfer.moveTo(openCategory, names, targetTileId)
+    else await transfer.copyTo(openCategory, names, targetTileId)
+    finishTransfer()
+  }
+
+  function onDropOnTile(targetTileId: string, event: DragEvent) {
+    event.preventDefault()
+    const raw = event.dataTransfer.getData(ACTIVITY_DRAG_TYPE)
+    if (!raw) return
+    try {
+      const names = (JSON.parse(raw) as unknown[]).filter((n): n is string => typeof n === 'string')
+      if (names.length > 0) setPendingDrop({ tileId: targetTileId, names })
+    } catch {
+      // not ours
+    }
+    setDraggingCard(null)
+  }
+
+  /** Ctrl/Cmd+C copies the focused (or ticked) activities; Ctrl/Cmd+V pastes into this tile. */
+  function onListKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (!transfer.enabled || !openCategory || !(event.ctrlKey || event.metaKey)) return
+    if (event.key.toLowerCase() === 'c') {
+      const name = (event.target as HTMLElement).closest<HTMLElement>('[data-activity-name]')?.dataset.activityName
+      const names = selecting && selected.size > 0 ? [...selected] : name ? [name] : []
+      if (names.length === 0) return
+      event.preventDefault()
+      transfer.copy(openCategory, names)
+    } else if (event.key.toLowerCase() === 'v' && transfer.clipboard) {
+      event.preventDefault()
+      void transfer.paste(openCategory)
+    }
   }
 
   return (
@@ -159,7 +242,62 @@ function LoggingTileRow({
               <Dialog.Description className="sr-only">
                 Choose an item from {openCategoryDef.label} to log for today.
               </Dialog.Description>
-              <div className={cn('item-chip-row', atCapacity && 'opacity-40')}>
+              {transfer.enabled && (
+                <>
+                  <TransferToolbar
+                    selecting={selecting}
+                    selectedCount={selected.size}
+                    pasteCount={transfer.clipboard?.ids.length ?? 0}
+                    busy={transfer.busy}
+                    message={transfer.message}
+                    onToggleSelecting={() => {
+                      setSelecting((on) => !on)
+                      setSelected(new Set())
+                    }}
+                    onPaste={() => void transfer.paste(openCategory)}
+                    onCopy={() => {
+                      transfer.copy(openCategory, [...selected])
+                      finishTransfer()
+                    }}
+                    onMoveTo={() => setChooser({ mode: 'move', names: [...selected] })}
+                    onCopyTo={() => setChooser({ mode: 'copy', names: [...selected] })}
+                  />
+                  {chooser && (
+                    <TileChooser
+                      mode={chooser.mode}
+                      count={chooser.names.length}
+                      tiles={transfer.tiles}
+                      currentTileId={openCategory}
+                      busy={transfer.busy}
+                      onChoose={(tileId) => void chooseTile(tileId)}
+                      onCancel={() => setChooser(null)}
+                    />
+                  )}
+                  {draggingCard && !pendingDrop && (
+                    <DropTargets tiles={transfer.tiles} currentTileId={openCategory} onDropOn={onDropOnTile} />
+                  )}
+                  {pendingDrop && (
+                    <DropChoice
+                      count={pendingDrop.names.length}
+                      tileLabel={transfer.tiles.find((t) => t.id === pendingDrop.tileId)?.label ?? 'that tile'}
+                      busy={transfer.busy}
+                      onMove={() => {
+                        const drop = pendingDrop
+                        setPendingDrop(null)
+                        void transfer.moveTo(openCategory, drop.names, drop.tileId).then(finishTransfer)
+                      }}
+                      onCopy={() => {
+                        const drop = pendingDrop
+                        setPendingDrop(null)
+                        void transfer.copyTo(openCategory, drop.names, drop.tileId).then(finishTransfer)
+                      }}
+                      onCancel={() => setPendingDrop(null)}
+                    />
+                  )}
+                </>
+              )}
+              {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- keyboard shortcuts for the whole list */}
+              <div className={cn('item-chip-row', atCapacity && 'opacity-40')} onKeyDown={onListKeyDown}>
                 {openCards.map((card) => (
                   <ItemChip
                     key={card.name}
@@ -175,6 +313,25 @@ function LoggingTileRow({
                     onToggleDismiss={() => onToggleDismiss(card.name)}
                     onDragStart={() => setDraggingCard(card.name)}
                     onDragEnd={() => setDraggingCard(null)}
+                    dragNames={() => targetNames(card.name)}
+                    transfer={
+                      transfer.enabled
+                        ? {
+                            selecting,
+                            selected: selected.has(card.name),
+                            onToggleSelect: () => toggleSelected(card.name),
+                            menuOpen: menuFor === card.name,
+                            onMenuOpenChange: (open) => setMenuFor(open ? card.name : null),
+                            onCopy: () => transfer.copy(openCategory, targetNames(card.name)),
+                            onMoveTo: () => setChooser({ mode: 'move', names: targetNames(card.name) }),
+                            onCopyTo: () => setChooser({ mode: 'copy', names: targetNames(card.name) }),
+                            onSelect: () => {
+                              setSelecting(true)
+                              setSelected(new Set([card.name]))
+                            },
+                          }
+                        : undefined
+                    }
                   />
                 ))}
               </div>
@@ -284,6 +441,22 @@ function Tile({
   )
 }
 
+interface ChipTransfer {
+  /** The list is in "Select" mode: tapping a chip ticks it instead of logging it. */
+  selecting: boolean
+  selected: boolean
+  onToggleSelect: () => void
+  menuOpen: boolean
+  onMenuOpenChange: (open: boolean) => void
+  onCopy: () => void
+  onMoveTo: () => void
+  onCopyTo: () => void
+  onSelect: () => void
+}
+
+/** How long a press must last to open the chip's menu on a touch screen. */
+const LONG_PRESS_MS = 500
+
 function ItemChip({
   card,
   color,
@@ -294,6 +467,8 @@ function ItemChip({
   onToggleDismiss,
   onDragStart,
   onDragEnd,
+  dragNames,
+  transfer,
 }: {
   card: ActivityCard
   color: string | null
@@ -304,22 +479,73 @@ function ItemChip({
   onToggleDismiss: () => void
   onDragStart: () => void
   onDragEnd: () => void
+  /** The activities a drag of this chip carries: it alone, or every ticked chip when it is one of them. */
+  dragNames: () => string[]
+  /** Copy / move support; absent without a backend. */
+  transfer?: ChipTransfer
 }) {
   const Icon = card.icon
-  const hiddenFromAT = locked || atCapacity
+  const selecting = transfer?.selecting ?? false
+  const hiddenFromAT = (locked && !selecting) || atCapacity
+  const pressTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const longPressed = useRef(false)
+
+  function cancelPress() {
+    if (pressTimer.current) clearTimeout(pressTimer.current)
+    pressTimer.current = null
+  }
 
   return (
-    <div className="relative shrink-0">
+    <div
+      className="relative shrink-0"
+      data-activity-name={card.name}
+      onContextMenu={
+        transfer
+          ? (event) => {
+              event.preventDefault()
+              transfer.onMenuOpenChange(true)
+            }
+          : undefined
+      }
+      onPointerDown={
+        transfer
+          ? (event) => {
+              // Touch and pen: hold to open the menu. A mouse uses the menu button or right-click.
+              if (event.pointerType === 'mouse') return
+              longPressed.current = false
+              cancelPress()
+              pressTimer.current = setTimeout(() => {
+                longPressed.current = true
+                transfer.onMenuOpenChange(true)
+              }, LONG_PRESS_MS)
+            }
+          : undefined
+      }
+      onPointerUp={cancelPress}
+      onPointerLeave={cancelPress}
+      onPointerCancel={cancelPress}
+    >
       <button
         type="button"
         draggable={!locked}
-        disabled={locked}
+        disabled={locked && !selecting}
         tabIndex={hiddenFromAT ? -1 : undefined}
         aria-hidden={hiddenFromAT || undefined}
-        onClick={onPick}
+        aria-pressed={selecting ? transfer?.selected : undefined}
+        onClick={() => {
+          if (longPressed.current) {
+            longPressed.current = false
+            return
+          }
+          if (selecting) transfer?.onToggleSelect()
+          else onPick()
+        }}
         onDragStart={(event) => {
+          const names = dragNames()
           event.dataTransfer.setData('text/plain', card.name)
-          event.dataTransfer.effectAllowed = 'copy'
+          event.dataTransfer.setData(ACTIVITY_DRAG_TYPE, JSON.stringify(names))
+          event.dataTransfer.effectAllowed = 'copyMove'
+          cancelPress()
           onDragStart()
         }}
         onDragEnd={onDragEnd}
@@ -329,6 +555,7 @@ function ItemChip({
           'rounded-lg border border-line bg-bg p-xs transition-colors',
           'hover:border-ink active:cursor-grabbing disabled:cursor-not-allowed',
           isDragging && 'scale-[0.96] opacity-40',
+          transfer?.selected && 'border-ink shadow-[0_0_0_1px_var(--ink)]',
           // No per-item colour any more (Section A) — a locked item dims via
           // opacity alone, same as everywhere else "done" reads without a
           // colour swap.
@@ -350,14 +577,23 @@ function ItemChip({
           </span>
         )}
 
-        {locked && (
+        {locked && !selecting && (
           <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center rounded-lg bg-surface/60">
             <CheckCircle2 className="size-[24px] text-ink" strokeWidth={2.25} />
           </span>
         )}
+
+        {transfer?.selected && (
+          <span
+            aria-hidden="true"
+            className="absolute bottom-xs left-xs flex size-[18px] items-center justify-center rounded-full bg-inv-bg text-inv-ink"
+          >
+            <SquareCheck className="size-[12px]" strokeWidth={3} />
+          </span>
+        )}
       </button>
 
-      {!locked && card.disappear.mode === 'manual' && (
+      {!locked && !selecting && card.disappear.mode === 'manual' && (
         <button
           type="button"
           tabIndex={atCapacity ? -1 : undefined}
@@ -372,6 +608,53 @@ function ItemChip({
           <Circle aria-hidden="true" className="size-[12px]" strokeWidth={2.5} />
         </button>
       )}
+
+      {transfer && !selecting && (
+        <Popover.Root open={transfer.menuOpen} onOpenChange={transfer.onMenuOpenChange}>
+          <Popover.Trigger asChild>
+            <button
+              type="button"
+              aria-label={`More actions for ${card.name}`}
+              className="absolute bottom-xs right-xs flex size-[22px] items-center justify-center rounded-full bg-surface text-ink-dim transition-colors hover:text-ink"
+            >
+              <MoreHorizontal aria-hidden="true" className="size-[14px]" />
+            </button>
+          </Popover.Trigger>
+          <Popover.Portal>
+            <Popover.Content
+              align="end"
+              sideOffset={6}
+              className="z-[60] flex w-[190px] flex-col rounded-md border border-line bg-surface p-xs shadow-elevation-2"
+            >
+              <MenuItem icon={<Copy aria-hidden="true" className="size-[14px]" />} onSelect={() => { transfer.onMenuOpenChange(false); transfer.onCopy() }}>
+                Copy
+              </MenuItem>
+              <MenuItem icon={<MoveRight aria-hidden="true" className="size-[14px]" />} onSelect={() => { transfer.onMenuOpenChange(false); transfer.onMoveTo() }}>
+                Move to…
+              </MenuItem>
+              <MenuItem icon={<CornerDownRight aria-hidden="true" className="size-[14px]" />} onSelect={() => { transfer.onMenuOpenChange(false); transfer.onCopyTo() }}>
+                Copy to…
+              </MenuItem>
+              <MenuItem icon={<SquareCheck aria-hidden="true" className="size-[14px]" />} onSelect={() => { transfer.onMenuOpenChange(false); transfer.onSelect() }}>
+                Select
+              </MenuItem>
+            </Popover.Content>
+          </Popover.Portal>
+        </Popover.Root>
+      )}
     </div>
+  )
+}
+
+function MenuItem({ icon, onSelect, children }: { icon: React.ReactNode; onSelect: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      className="flex min-h-[40px] items-center gap-sm rounded-sm px-sm text-left text-note font-semibold text-ink hover:bg-ink/5"
+    >
+      {icon}
+      {children}
+    </button>
   )
 }

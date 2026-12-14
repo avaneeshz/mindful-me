@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  apiCopyActivity,
   apiDeleteActivity,
   apiListActivities,
+  apiMoveActivity,
   apiProvisionDefaultActivities,
   type CreateActivityResult,
   type UpdateActivityResult,
@@ -32,7 +34,25 @@ export interface UseActivityHierarchyResult {
   unhideActivity: (id: string) => void
   reorder: (orderedIds: string[]) => void
   deleteActivity: (id: string) => Promise<{ ok: true } | { ok: false; reason: 'has_history' | 'unreachable' }>
+  /**
+   * Copies activities (forms only — never their logged history) into `tileId` of the frame on
+   * screen. The sources may belong to any frame. Needs a connection: the server builds the copy
+   * and its " (n)" name. Resolves with how many were copied.
+   */
+  copyActivities: (sourceIds: readonly string[], tileId: string) => Promise<BulkResult>
+  /** Moves top-level activities (and their logged history) to another tile of this frame. */
+  moveActivities: (ids: readonly string[], tileId: string) => Promise<BulkResult>
+  /** Re-reads the list from the server (after a server-side copy). */
+  reload: () => Promise<void>
 }
+
+/** Outcome of copying or moving several activities: how many landed, and a message when not all did. */
+export interface BulkResult {
+  done: number
+  error: string | null
+}
+
+const OFFLINE_MESSAGE = 'Copying and moving need a connection — try again once you’re online.'
 
 /** Read-only preview from the legacy static catalog, same rationale as `useTiles`'s `localOnlyDefaults` — usable with zero backend (rule 6), but mutations don't persist anywhere without a real `activities` row. Reuses `ACTIVITY_CARDS`' own `sub`/`third` shape, generating stable synthetic ids by path rather than real uuids (never sent anywhere). */
 function localOnlyDefaults(): ActivityRow[] {
@@ -342,5 +362,65 @@ export function useActivityHierarchy(): UseActivityHierarchyResult {
     [removeSubtreeLocally],
   )
 
-  return { activities, status, error, addActivity, renameActivity, setActivityIcon, setActivityColor, setActivityNoteLabels, hideActivity, unhideActivity, reorder, deleteActivity }
+  const reload = useCallback(async (): Promise<void> => {
+    const server = await apiListActivities()
+    if (server === null) return
+    const pending = getPendingIds('activity')
+    const unconfirmed = getPendingWritesSnapshot()
+    setActivities((prev) =>
+      reconcileList(prev, overlayActivities(server, unconfirmed), pending.save, pending.delete, (a) => a.id),
+    )
+  }, [])
+
+  const copyActivities = useCallback(
+    async (sourceIds: readonly string[], tileId: string): Promise<BulkResult> => {
+      if (!supabaseConfigured) return { done: 0, error: OFFLINE_MESSAGE }
+      let done = 0
+      let error: string | null = null
+      for (const sourceId of sourceIds) {
+        const result = await apiCopyActivity(sourceId, tileId, generateId())
+        if (result.ok) done += 1
+        else {
+          error =
+            result.reason === 'not_found'
+              ? 'The copied activity no longer exists.'
+              : result.reason === 'invalid_target'
+                ? 'It can’t be pasted there.'
+                : OFFLINE_MESSAGE
+          break
+        }
+      }
+      if (done > 0) await reload()
+      return { done, error }
+    },
+    [reload],
+  )
+
+  const moveActivities = useCallback(
+    async (ids: readonly string[], tileId: string): Promise<BulkResult> => {
+      if (!supabaseConfigured) return { done: 0, error: OFFLINE_MESSAGE }
+      let done = 0
+      let error: string | null = null
+      for (const id of ids) {
+        const result = await apiMoveActivity(id, tileId)
+        if (result.ok) done += 1
+        else {
+          error =
+            result.reason === 'duplicate_name'
+              ? 'That tile already has an activity with this name.'
+              : result.reason === 'not_found'
+                ? 'The activity no longer exists.'
+                : result.reason === 'invalid_target'
+                  ? 'It can’t be moved there.'
+                  : OFFLINE_MESSAGE
+          break
+        }
+      }
+      if (done > 0) await reload()
+      return { done, error }
+    },
+    [reload],
+  )
+
+  return { activities, status, error, copyActivities, moveActivities, reload, addActivity, renameActivity, setActivityIcon, setActivityColor, setActivityNoteLabels, hideActivity, unhideActivity, reorder, deleteActivity }
 }
