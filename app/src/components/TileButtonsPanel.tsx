@@ -21,6 +21,7 @@ import {
 import { newTileNoteKey, setNoteButtonsRegistry, setNoteButtonTypesRegistry } from '@/domain/notes'
 import { useBoard } from '@/state/BoardContext'
 import { useSharedHeaderButtons } from '@/state/HeaderButtonsContext'
+import { InlineAlert } from '@/components/ui/InlineAlert'
 import { useStructureTransfer } from '@/state/useStructureTransfer'
 import { cn } from '@/lib/utils'
 
@@ -57,6 +58,8 @@ export function TileButtonsPanel({
     tileBoard,
     ensureTileGroup,
     notice,
+    error: buttonsError,
+    clearError,
     addButton,
     updateButton,
     hideButton,
@@ -158,6 +161,7 @@ export function TileButtonsPanel({
             }
           />
 
+          {buttonsError && <InlineAlert message={buttonsError} onDismiss={clearError} />}
           {notice && (
             <p role="status" className="text-caption font-semibold text-ink-dim">
               {notice}
@@ -199,6 +203,7 @@ export function TileButtonsPanel({
 
       {formMode && (
         <HeaderButtonFormDialog
+          existingButtons={allButtons}
           mode={formMode}
           groups={board.groups}
           categories={TILE_BUTTON_CATEGORIES}

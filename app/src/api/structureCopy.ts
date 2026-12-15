@@ -1,9 +1,13 @@
 import { supabase } from '@/lib/supabaseClient'
 import { generateId } from '@/domain/scheduling'
+import { isPermanentRejection, rejectionMessage } from '@/domain/serverRejection'
 
-export type CopyStructureResult = { ok: true } | { ok: false; reason: 'not_found' | 'missing_activity' | 'invalid_target' | 'limit' | 'unreachable' }
+export type CopyStructureResult =
+  | { ok: true }
+  | { ok: false; reason: 'not_found' | 'missing_activity' | 'invalid_target' | 'limit' | 'unreachable' }
+  | { ok: false; reason: 'rejected'; message: string }
 
-function reasonFor(message: string): Extract<CopyStructureResult, { ok: false }>['reason'] {
+function reasonFor(message: string): 'not_found' | 'missing_activity' | 'invalid_target' | 'limit' | 'unreachable' {
   if (message.includes('activity_missing_in_frame')) return 'missing_activity'
   if (message.includes('too_many_cards')) return 'limit'
   if (message.includes('not_found')) return 'not_found'
@@ -33,6 +37,7 @@ export async function apiCopyHeaderButton(
   if (!error) return { ok: true }
   const reason = reasonFor(error.message)
   if (reason === 'unreachable') {
+    if (isPermanentRejection(error)) return { ok: false, reason: 'rejected', message: rejectionMessage(error, 'button') }
     // eslint-disable-next-line no-console
     console.warn('[structureCopy] copy_header_button failed', error.message)
   }
@@ -59,14 +64,16 @@ export async function apiCopyStateTile(
   if (!error) return { ok: true }
   const reason = reasonFor(error.message)
   if (reason === 'unreachable') {
+    if (isPermanentRejection(error)) return { ok: false, reason: 'rejected', message: rejectionMessage(error, 'state tile') }
     // eslint-disable-next-line no-console
     console.warn('[structureCopy] copy_state_tile failed', error.message)
   }
   return { ok: false, reason }
 }
 
-export function copyFailureMessage(reason: Extract<CopyStructureResult, { ok: false }>['reason']): string {
-  switch (reason) {
+export function copyFailureMessage(result: Extract<CopyStructureResult, { ok: false }>): string {
+  if (result.reason === 'rejected') return result.message
+  switch (result.reason) {
     case 'not_found':
       return 'That item no longer exists.'
     case 'missing_activity':

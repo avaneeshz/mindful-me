@@ -1,3 +1,5 @@
+import { isPermanentRejection, rejectionMessage } from '@/domain/serverRejection'
+import type { WriteRejection } from '@/api/headerButtons'
 import { supabase } from '@/lib/supabaseClient'
 
 /** One `public.tiles` row, camelCased. */
@@ -70,10 +72,11 @@ export async function apiProvisionDefaultTiles(): Promise<boolean> {
 }
 
 /** `id` is client-supplied (idempotent-retry convention this whole schema uses) so a dropped-connection retry never creates a duplicate. Returns `null` on failure to reach the server. */
-export async function apiCreateTile(id: string, label: string, iconKey: string): Promise<string | null> {
+export async function apiCreateTile(id: string, label: string, iconKey: string): Promise<string | null | WriteRejection> {
   if (!supabase) return null
   const { data, error } = await supabase.rpc('create_tile', { p_id: id, p_label: label, p_icon_key: iconKey })
   if (error) {
+    if (isPermanentRejection(error)) return { rejected: rejectionMessage(error, 'tile', label) }
     // eslint-disable-next-line no-console
     console.warn('[tiles] create_tile failed — kept locally, will retry on next load', error.message)
     return null
@@ -81,10 +84,11 @@ export async function apiCreateTile(id: string, label: string, iconKey: string):
   return data as string
 }
 
-export async function apiUpdateTile(id: string, label: string, iconKey: string): Promise<boolean> {
+export async function apiUpdateTile(id: string, label: string, iconKey: string): Promise<boolean | WriteRejection> {
   if (!supabase) return false
   const { error } = await supabase.rpc('update_tile', { p_id: id, p_label: label, p_icon_key: iconKey })
   if (error) {
+    if (isPermanentRejection(error)) return { rejected: rejectionMessage(error, 'tile', label) }
     // eslint-disable-next-line no-console
     console.warn('[tiles] update_tile failed — kept locally, will retry on next load', error.message)
     return false

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { isWriteRejection } from '@/api/headerButtons'
 import { apiDeleteTile, apiListTiles, apiProvisionDefaultTiles, type TileDto } from '@/api/tiles'
 import { CATEGORIES, CATEGORY_ORDER } from '@/data/activities'
 import type { CategoryId } from '@/domain/types'
@@ -61,8 +62,15 @@ function localOnlyDefaults(): TileDto[] {
  * protects, so unlike `useHeaderButtons` it does not also mirror into
  * `localStorage`; a reload simply re-fetches from the server.
  */
+/** The sentence a refused write carries. */
+function refusalText(result: unknown): string {
+  return isWriteRejection(result) ? result.rejected : 'The server refused this change. Nothing was saved.'
+}
+
 export function useTiles(): UseTilesResult {
   const [tiles, setTiles] = useState<TileDto[]>(() => (supabaseConfigured ? [] : localOnlyDefaults()))
+  const tilesRef = useRef(tiles)
+  tilesRef.current = tiles
   const [status, setStatus] = useState<TilesStatus>('idle')
   const [error, setError] = useState<string | null>(null)
   const hasFetchedRef = useRef(false)
@@ -120,6 +128,11 @@ export function useTiles(): UseTilesResult {
       if (supabaseConfigured) {
         void writeThrough({ action: 'tile.create', entity: 'tile', recordId: id, op: 'save', args: [id, label, iconKey], label: `Add tile “${label}”` }).then(
           (out) => {
+            if (out.status === 'rejected') {
+              setTiles((prev) => prev.filter((t) => t.id !== id))
+              setError(refusalText(out.result))
+              return
+            }
             if (out.status !== 'ok') setError('Saved on this device — will sync once you’re back online.')
           },
         )
@@ -130,10 +143,16 @@ export function useTiles(): UseTilesResult {
   )
 
   const renameTile = useCallback((id: string, label: string, iconKey: string): void => {
+    const before = tilesRef.current.find((t) => t.id === id)
     setTiles((prev) => prev.map((t) => (t.id === id ? { ...t, label, iconKey } : t)))
     if (supabaseConfigured) {
       void writeThrough({ action: 'tile.update', entity: 'tile', recordId: id, op: 'save', args: [id, label, iconKey], label: `Edit tile “${label}”` }).then(
         (out) => {
+          if (out.status === 'rejected') {
+            if (before) setTiles((prev) => prev.map((t) => (t.id === id && t.label === label ? { ...t, label: before.label, iconKey: before.iconKey } : t)))
+            setError(refusalText(out.result))
+            return
+          }
           if (out.status !== 'ok') setError('Saved on this device — will sync once you’re back online.')
         },
       )

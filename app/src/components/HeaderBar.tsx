@@ -33,6 +33,7 @@ import { EditLock } from '@/components/ui/EditLock'
 import type { UpdateHeaderButtonInput } from '@/api/headerButtons'
 import type { NewHeaderButtonInput } from '@/domain/headerButtonForm'
 import { useSharedHeaderButtons } from '@/state/HeaderButtonsContext'
+import { InlineAlert } from '@/components/ui/InlineAlert'
 import { useStructureTransfer } from '@/state/useStructureTransfer'
 import { HiddenInSettingsLink } from '@/components/settings/HiddenItemsPanel'
 import type { ActivityList } from '@/domain/types'
@@ -144,6 +145,8 @@ export function HeaderBar({
     noteButtons,
     groups,
     notice,
+    error: buttonsError,
+    clearError,
     addButton,
     updateButton,
     hideButton,
@@ -318,6 +321,7 @@ export function HeaderBar({
             }
           />
 
+          {buttonsError && <InlineAlert message={buttonsError} onDismiss={clearError} />}
           {notice && (
             <p role="status" className="text-caption font-semibold text-ink-dim">
               {notice}
@@ -344,6 +348,7 @@ export function HeaderBar({
 
           {formMode && (
             <HeaderButtonFormDialog
+              existingButtons={allButtons}
               mode={formMode}
               groups={groups}
               onClose={() => setFormMode(null)}

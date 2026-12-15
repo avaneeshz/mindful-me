@@ -66,7 +66,7 @@ export function useStructureTransfer(reload: () => void | Promise<void>): UseStr
           const result = await one(i)
           if (result.ok) done += 1
           else {
-            error = copyFailureMessage(result.reason)
+            error = copyFailureMessage(result)
             break
           }
         }

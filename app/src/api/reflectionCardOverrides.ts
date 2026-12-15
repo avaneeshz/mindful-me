@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabaseClient'
+import { isPermanentRejection, rejectionMessage } from '@/domain/serverRejection'
 import type { CardGroup } from '@/domain/reflectionCardGroups'
 
 export interface ReflectionCardOverrideRow {
@@ -23,10 +24,14 @@ export async function apiListReflectionCardOverrides(): Promise<ReflectionCardOv
   }))
 }
 
-export type SaveCardResult = { ok: true } | { ok: false; reason: 'invalid' | 'unreachable' }
+/** `rejected`: the server refused it for good; `message` says why, ready to show. */
+export type SaveCardResult = { ok: true } | { ok: false; reason: 'invalid' | 'unreachable' } | { ok: false; reason: 'rejected'; message: string }
 
-function toResult(error: { message: string } | null): SaveCardResult {
+function toResult(error: { message: string; code?: string | null } | null, name?: string): SaveCardResult {
   if (!error) return { ok: true }
+  if (isPermanentRejection(error) && error.message.includes('duplicate_state_tile_name')) {
+    return { ok: false, reason: 'rejected', message: rejectionMessage(error, 'state tile', name) }
+  }
   const invalid = ['name_too_long', 'invalid_image_format', 'image_too_large', 'invalid_card']
   return invalid.some((code) => error.message.includes(code)) ? { ok: false, reason: 'invalid' } : { ok: false, reason: 'unreachable' }
 }
@@ -35,7 +40,7 @@ function toResult(error: { message: string } | null): SaveCardResult {
 export async function apiSetReflectionCardName(card: number, name: string | null): Promise<SaveCardResult> {
   if (!supabase) return { ok: false, reason: 'unreachable' }
   const { error } = await supabase.rpc('set_reflection_card_name', { p_card: card, p_name: name })
-  return toResult(error)
+  return toResult(error, name ?? undefined)
 }
 
 /** `imageData` null resets to the built-in illustration. */
@@ -76,7 +81,10 @@ export async function apiListReflectionCustomCards(): Promise<number[] | null> {
   return (data ?? []).map((r: { card_number: number }) => r.card_number)
 }
 
-export type CreateCustomCardResult = { ok: true; card: number } | { ok: false; reason: 'invalid' | 'limit' | 'unreachable' }
+export type CreateCustomCardResult =
+  | { ok: true; card: number }
+  | { ok: false; reason: 'invalid' | 'limit' | 'unreachable' }
+  | { ok: false; reason: 'rejected'; message: string }
 
 /** Adds a tile with its name (required) and picture (optional); the server allocates its number. */
 export async function apiCreateReflectionCustomCard(name: string, imageData: string | null): Promise<CreateCustomCardResult> {
@@ -84,6 +92,9 @@ export async function apiCreateReflectionCustomCard(name: string, imageData: str
   const { data, error } = await supabase.rpc('create_reflection_custom_card', { p_name: name, p_image_data: imageData })
   if (!error && typeof data === 'number') return { ok: true, card: data }
   const message = error?.message ?? ''
+  if (error && isPermanentRejection(error) && message.includes('duplicate_state_tile_name')) {
+    return { ok: false, reason: 'rejected', message: rejectionMessage(error, 'state tile', name) }
+  }
   if (message.includes('too_many_cards')) return { ok: false, reason: 'limit' }
   const invalid = ['name_required', 'name_too_long', 'invalid_image_format', 'image_too_large']
   return invalid.some((code) => message.includes(code)) ? { ok: false, reason: 'invalid' } : { ok: false, reason: 'unreachable' }

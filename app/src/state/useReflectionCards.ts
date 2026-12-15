@@ -78,6 +78,18 @@ function publish(next: Snapshot) {
 const defaultTitle = (card: number) => REFLECTION_CARDS.find((c) => c.number === card)?.title ?? `Card ${card}`
 const defaultImage = (card: number) => REFLECTION_CARDS.find((c) => c.number === card)?.image ?? ''
 
+/** The sentence for a name another tile of this frame already has (any tile, shown or hidden), else null. */
+function nameTakenMessage(name: string, exceptCard: number | null): string | null {
+  const wanted = name.trim().replace(/\s+/g, ' ').toLowerCase()
+  if (wanted === '') return null
+  const cards = [...REFLECTION_CARDS.map((c) => c.number), ...snapshot.custom]
+  const clash = cards.some(
+    (card) =>
+      card !== exceptCard && resolveCardName(snapshot.names, card, defaultTitle(card)).trim().replace(/\s+/g, ' ').toLowerCase() === wanted,
+  )
+  return clash ? `A state tile called “${name.trim()}” already exists in this frame. Choose a different name.` : null
+}
+
 const SAVE_FAILED = 'Couldn’t save right now. Check your connection and try again.'
 export type CardSaveResult = { ok: true } | { ok: false; message: string }
 
@@ -141,12 +153,15 @@ export function useReflectionCards() {
 
   const rename = useCallback(async (card: number, name: string): Promise<CardSaveResult> => {
     const before = snapshot
+    const taken = nameTakenMessage(name, card)
+    if (taken) return { ok: false, message: taken }
     const names = withCardName(before.names, card, name, defaultTitle(card))
     publish({ ...before, names })
     if (!supabaseConfigured) return { ok: true }
     const result = await apiSetReflectionCardName(card, names[card] ?? null)
     if (result.ok) return result
     if (snapshot.owner === before.owner) publish({ ...snapshot, names: before.names })
+    if (result.reason === 'rejected') return { ok: false, message: result.message }
     return { ok: false, message: result.reason === 'invalid' ? 'That name can’t be saved.' : SAVE_FAILED }
   }, [])
 
@@ -231,13 +246,17 @@ export function useReflectionCards() {
   const addCard = useCallback(async (name: string, imageData: string | null, groupId?: string): Promise<CardSaveResult & { card?: number }> => {
     const before = snapshot
     const trimmed = name.trim().replace(/\s+/g, ' ')
+    const taken = nameTakenMessage(trimmed, null)
+    if (taken) return { ok: false, message: taken }
     if (before.custom.length >= MAX_CUSTOM_CARDS) return { ok: false, message: `You can add up to ${MAX_CUSTOM_CARDS} tiles.` }
     let card: number
     if (supabaseConfigured) {
       const result = await apiCreateReflectionCustomCard(trimmed, imageData)
       if (!result.ok) {
         const message =
-          result.reason === 'invalid'
+          result.reason === 'rejected'
+            ? result.message
+            : result.reason === 'invalid'
             ? 'That name or picture can’t be saved.'
             : result.reason === 'limit'
               ? `You can add up to ${MAX_CUSTOM_CARDS} tiles.`

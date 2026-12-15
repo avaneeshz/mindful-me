@@ -9,6 +9,8 @@ import {
   apiReorderHeaderButtons,
   apiSetHeaderButtonHidden,
   apiUpdateHeaderButton,
+  isWriteRejection,
+  type WriteRejection,
 } from '@/api/headerButtons'
 import {
   apiCreateActivityField,
@@ -71,6 +73,10 @@ const reasoned = (result: { ok: boolean; reason?: string }): Executed => ({
   outcome: result.ok ? 'ok' : result.reason === 'duplicate_name' ? 'rejected' : 'retry',
   result,
 })
+/** A header-button write the server refused for good (see `WriteRejection`): dropped, with the sentence for the user. */
+const guarded = <T,>(value: T | WriteRejection, ok: (v: T) => Executed): Executed =>
+  isWriteRejection(value) ? { outcome: 'rejected', result: value } : ok(value)
+
 /** A field/option write the server refused for good (a clashing title) is dropped, not retried forever. */
 const fieldWrite = (result: FieldWriteResult): Executed => ({
   outcome: result.ok ? 'ok' : result.reason === 'duplicate' ? 'rejected' : 'retry',
@@ -99,8 +105,8 @@ const executors: Record<string, (...args: any[]) => Promise<Executed>> = {
   'activityFieldOption.rename': async (id, label) => fieldWrite(await apiRenameActivityFieldOption(id, label)),
   'activityFieldOption.setHidden': async (id, hidden) => fieldWrite(await apiSetActivityFieldOptionHidden(id, hidden)),
   'activityFieldOption.reorder': async (fieldId, ids) => fieldWrite(await apiReorderActivityFieldOptions(fieldId, ids)),
-  'tile.create': async (id, label, iconKey) => nullable(await apiCreateTile(id, label, iconKey)),
-  'tile.update': async (id, label, iconKey) => bool(await apiUpdateTile(id, label, iconKey)),
+  'tile.create': async (id, label, iconKey) => guarded(await apiCreateTile(id, label, iconKey), nullable),
+  'tile.update': async (id, label, iconKey) => guarded(await apiUpdateTile(id, label, iconKey), bool),
   'tile.setColor': async (id, color) => bool(await apiSetTileColor(id, color)),
   'tile.setHidden': async (id, hidden) => bool(await apiSetTileHidden(id, hidden)),
   'tile.reorder': async (ids) => bool(await apiReorderTiles(ids)),
@@ -110,13 +116,13 @@ const executors: Record<string, (...args: any[]) => Promise<Executed>> = {
   'activity.setHidden': async (id, hidden) => bool(await apiSetActivityHidden(id, hidden)),
   'activity.setNoteLabels': async (id, first, second) => bool(await apiSetActivityNoteLabels(id, first, second)),
   'activity.reorder': async (ids) => bool(await apiReorderActivities(ids)),
-  'headerButton.create': async (input) => nullable(await apiCreateHeaderButton(input)),
-  'headerButton.update': async (input) => bool(await apiUpdateHeaderButton(input)),
+  'headerButton.create': async (input) => guarded(await apiCreateHeaderButton(input), nullable),
+  'headerButton.update': async (input) => guarded(await apiUpdateHeaderButton(input), bool),
   'headerButton.setHidden': async (id, hidden) => bool(await apiSetHeaderButtonHidden(id, hidden)),
   'headerButton.reorder': async (ids) => bool(await apiReorderHeaderButtons(ids)),
   'headerButton.arrange': async (layout) => bool(await apiArrangeHeaderButtons(layout)),
-  'headerButtonGroup.create': async (id, name, tileCard) => nullable(await apiCreateHeaderButtonGroup(id, name, tileCard)),
-  'headerButtonGroup.rename': async (id, name) => bool(await apiRenameHeaderButtonGroup(id, name)),
+  'headerButtonGroup.create': async (id, name, tileCard) => guarded(await apiCreateHeaderButtonGroup(id, name, tileCard), nullable),
+  'headerButtonGroup.rename': async (id, name) => guarded(await apiRenameHeaderButtonGroup(id, name), bool),
   'headerButtonGroup.delete': async (id, moveToId) => bool(await apiDeleteHeaderButtonGroup(id, moveToId)),
   'headerButtonGroup.reorder': async (ids) => bool(await apiReorderHeaderButtonGroups(ids)),
   // `id` is absent on a change queued by an older build: that one falls back to the old create.
