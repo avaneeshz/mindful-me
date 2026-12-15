@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent } from 'react'
 import { EditableTileRow } from '@/components/editor/EditableTileRow'
-import { CheckCircle2, Circle, Copy, CornerDownRight, Info, MoreHorizontal, MoveRight, SquareCheck, X } from 'lucide-react'
+import { CheckCircle2, Circle, Copy, CornerDownRight, Info, LayoutPanelTop, MoreHorizontal, MoveRight, SquareCheck, X } from 'lucide-react'
 import * as Popover from '@radix-ui/react-popover'
 import * as Dialog from '@radix-ui/react-dialog'
 import { cardsForCategory, effectiveCategories, effectiveCategoryOrder } from '@/data/activities'
@@ -14,6 +14,7 @@ import {
   ACTIVITY_DRAG_TYPE,
   DropChoice,
   DropTargets,
+  MainTileChoice,
   TileChooser,
   TransferToolbar,
   type TransferMode,
@@ -85,6 +86,7 @@ function LoggingTileRow({
   const [chooser, setChooser] = useState<{ mode: TransferMode; names: string[] } | null>(null)
   const [pendingDrop, setPendingDrop] = useState<{ tileId: string; names: string[] } | null>(null)
   const [menuFor, setMenuFor] = useState<string | null>(null)
+  const [mainChoice, setMainChoice] = useState<string[] | null>(null)
 
   // Each tile's list starts clean: nothing selected, no chooser, no menu.
   useEffect(() => {
@@ -93,6 +95,7 @@ function LoggingTileRow({
     setChooser(null)
     setPendingDrop(null)
     setMenuFor(null)
+    setMainChoice(null)
   }, [openCategory])
 
   const categories = effectiveCategories()
@@ -124,6 +127,29 @@ function LoggingTileRow({
     setSelecting(false)
     setChooser(null)
     setPendingDrop(null)
+    setMainChoice(null)
+  }
+
+  /** A direct (main) tile opens its one activity's form at once; a locked (done) one does nothing. */
+  function pickDirect(categoryId: CategoryId) {
+    const card = cardsForCategory(categoryId)[0]
+    if (!card) {
+      toggleTile(categoryId)
+      return
+    }
+    if (!isCardLocked(card, activities, dismissed)) onPickCard(card.name)
+  }
+
+  function onDropOnMainRow(event: DragEvent) {
+    event.preventDefault()
+    const raw = event.dataTransfer.getData(ACTIVITY_DRAG_TYPE)
+    try {
+      const names = (JSON.parse(raw) as unknown[]).filter((n): n is string => typeof n === 'string')
+      if (names.length > 0) setMainChoice(names)
+    } catch {
+      // not ours
+    }
+    setDraggingCard(null)
   }
 
   async function chooseTile(targetTileId: string) {
@@ -199,7 +225,7 @@ function LoggingTileRow({
               progress={progress}
               isActive={isActive}
               hiddenFromAT={atCapacity}
-              onToggle={() => toggleTile(categoryId)}
+              onToggle={() => (category.direct ? pickDirect(categoryId) : toggleTile(categoryId))}
             />
           )
         })}
@@ -261,7 +287,25 @@ function LoggingTileRow({
                     }}
                     onMoveTo={() => setChooser({ mode: 'move', names: [...selected] })}
                     onCopyTo={() => setChooser({ mode: 'copy', names: [...selected] })}
+                    onMakeMain={() => setMainChoice([...selected])}
                   />
+                  {mainChoice && (
+                    <MainTileChoice
+                      count={mainChoice.length}
+                      busy={transfer.busy}
+                      onCancel={() => setMainChoice(null)}
+                      onCopy={() => {
+                        const names = mainChoice
+                        setMainChoice(null)
+                        void transfer.makeMainTiles(openCategory, names, 'copy').then(finishTransfer)
+                      }}
+                      onMove={() => {
+                        const names = mainChoice
+                        setMainChoice(null)
+                        void transfer.makeMainTiles(openCategory, names, 'move').then(finishTransfer)
+                      }}
+                    />
+                  )}
                   {chooser && (
                     <TileChooser
                       mode={chooser.mode}
@@ -274,7 +318,12 @@ function LoggingTileRow({
                     />
                   )}
                   {draggingCard && !pendingDrop && (
-                    <DropTargets tiles={transfer.tiles} currentTileId={openCategory} onDropOn={onDropOnTile} />
+                    <DropTargets
+                      tiles={transfer.tiles}
+                      currentTileId={openCategory}
+                      onDropOn={onDropOnTile}
+                      onDropOnMainRow={onDropOnMainRow}
+                    />
                   )}
                   {pendingDrop && (
                     <DropChoice
@@ -325,6 +374,7 @@ function LoggingTileRow({
                             onCopy: () => transfer.copy(openCategory, targetNames(card.name)),
                             onMoveTo: () => setChooser({ mode: 'move', names: targetNames(card.name) }),
                             onCopyTo: () => setChooser({ mode: 'copy', names: targetNames(card.name) }),
+                            onMakeMain: () => setMainChoice(targetNames(card.name)),
                             onSelect: () => {
                               setSelecting(true)
                               setSelected(new Set([card.name]))
@@ -451,6 +501,7 @@ interface ChipTransfer {
   onCopy: () => void
   onMoveTo: () => void
   onCopyTo: () => void
+  onMakeMain: () => void
   onSelect: () => void
 }
 
@@ -634,6 +685,9 @@ function ItemChip({
               </MenuItem>
               <MenuItem icon={<CornerDownRight aria-hidden="true" className="size-[14px]" />} onSelect={() => { transfer.onMenuOpenChange(false); transfer.onCopyTo() }}>
                 Copy to…
+              </MenuItem>
+              <MenuItem icon={<LayoutPanelTop aria-hidden="true" className="size-[14px]" />} onSelect={() => { transfer.onMenuOpenChange(false); transfer.onMakeMain() }}>
+                Make a main tile…
               </MenuItem>
               <MenuItem icon={<SquareCheck aria-hidden="true" className="size-[14px]" />} onSelect={() => { transfer.onMenuOpenChange(false); transfer.onSelect() }}>
                 Select

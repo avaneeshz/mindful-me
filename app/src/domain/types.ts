@@ -42,6 +42,8 @@ export interface Category {
    */
   onDeepBoost?: 'label-contrast-boost'
   icon: LucideIcon
+  /** A main-row tile that holds one activity and opens its form directly instead of a list. */
+  direct?: boolean
 }
 
 /**

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { TileDto } from '@/api/tiles'
-import { DropChoice, DropTargets, TileChooser, TransferToolbar } from './ActivityTransferUI'
+import { DropChoice, DropTargets, MainTileChoice, TileChooser, TransferToolbar } from './ActivityTransferUI'
 
 const noop = () => {}
 const tile = (id: string, label: string): TileDto => ({ id, label, iconKey: 'sleep', sortOrder: 0, hidden: false, color: null })
@@ -20,6 +20,7 @@ function toolbar(over: Partial<Parameters<typeof TransferToolbar>[0]> = {}) {
       onCopy={noop}
       onMoveTo={noop}
       onCopyTo={noop}
+      onMakeMain={noop}
       {...over}
     />,
   )
@@ -81,5 +82,35 @@ describe('drag and drop', () => {
     expect(html).toContain('1 activity to Work')
     expect(html).toContain('Move')
     expect(html).toContain('Copy')
+  })
+})
+
+describe('main tiles', () => {
+  it('offers a main-row drop target next to the tiles', () => {
+    const html = renderToStaticMarkup(<DropTargets tiles={TILES} currentTileId="b" onDropOn={noop} onDropOnMainRow={noop} />)
+    expect(html).toContain('Main row — make it a main tile')
+  })
+
+  it('shows the main-row target even when there is no other tile', () => {
+    const html = renderToStaticMarkup(<DropTargets tiles={[tile('b', 'Work')]} currentTileId="b" onDropOn={noop} onDropOnMainRow={noop} />)
+    expect(html).toContain('Main row')
+  })
+
+  it('asks whether the original stays', () => {
+    const html = renderToStaticMarkup(<MainTileChoice count={2} busy={false} onMove={noop} onCopy={noop} onCancel={noop} />)
+    expect(html).toContain('Make 2 activities into main tiles?')
+    expect(html).toContain('Keep original (copy)')
+    expect(html).toContain('Move')
+  })
+
+  it('has a Main tile action while selecting', () => {
+    expect(toolbar({ selecting: true, selectedCount: 1 })).toContain('Main tile…')
+  })
+
+  it('titles the tile chooser for moving a main tile back', () => {
+    const html = renderToStaticMarkup(
+      <TileChooser mode="move" count={1} title="Move it back into a tile…" tiles={TILES} currentTileId="a" busy={false} onChoose={noop} onCancel={noop} />,
+    )
+    expect(html).toContain('Move it back into a tile…')
   })
 })

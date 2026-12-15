@@ -9,6 +9,8 @@ export interface TileDto {
   hidden: boolean
   /** User-chosen `#rrggbb`, or null for the monochrome default. */
   color: string | null
+  /** A main-row tile that holds one activity and opens its form straight away (no list). */
+  direct?: boolean
 }
 
 interface TileRow {
@@ -18,6 +20,7 @@ interface TileRow {
   sort_order: number
   hidden: boolean
   color?: string | null
+  direct?: boolean
 }
 
 function fromRow(row: TileRow): TileDto {
@@ -28,6 +31,7 @@ function fromRow(row: TileRow): TileDto {
     sortOrder: row.sort_order,
     hidden: row.hidden,
     color: row.color ?? null,
+    direct: row.direct ?? false,
   }
 }
 
@@ -139,4 +143,30 @@ export async function apiDeleteTile(id: string): Promise<{ ok: true } | { ok: fa
     return { ok: false, reason: 'unreachable' }
   }
   return { ok: true }
+}
+
+export type ConvertResult = { ok: true } | { ok: false; reason: 'not_found' | 'invalid_target' | 'unreachable' }
+
+function convertFailure(message: string): ConvertResult {
+  if (message.includes('not_found') || message.includes('not_direct')) return { ok: false, reason: 'not_found' }
+  if (message.includes('invalid_tile') || message.includes('only_top_level') || message.includes('direct_tile_holds_one')) {
+    return { ok: false, reason: 'invalid_target' }
+  }
+  // eslint-disable-next-line no-console
+  console.warn('[tiles] convert failed', message)
+  return { ok: false, reason: 'unreachable' }
+}
+
+/** Makes an activity a main-row tile that opens its form directly. `copy` keeps the original; otherwise it moves (history with it). */
+export async function apiConvertActivityToTile(activityId: string, copy: boolean, newTileId: string): Promise<ConvertResult> {
+  if (!supabase) return { ok: false, reason: 'unreachable' }
+  const { error } = await supabase.rpc('convert_activity_to_tile', { p_activity_id: activityId, p_copy: copy, p_tile_id: newTileId })
+  return error ? convertFailure(error.message) : { ok: true }
+}
+
+/** Turns a direct tile back into an ordinary activity inside `targetTileId`; the direct tile goes away. */
+export async function apiConvertTileToActivity(tileId: string, targetTileId: string): Promise<ConvertResult> {
+  if (!supabase) return { ok: false, reason: 'unreachable' }
+  const { error } = await supabase.rpc('convert_tile_to_activity', { p_tile_id: tileId, p_target_tile_id: targetTileId })
+  return error ? convertFailure(error.message) : { ok: true }
 }

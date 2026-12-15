@@ -295,6 +295,15 @@ describe('liveCategoriesFromTiles', () => {
     expect(categories.hidden).toBeUndefined()
   })
 
+  it('marks a direct tile so the row opens its form instead of a list', () => {
+    const { categories } = liveCategoriesFromTiles([
+      tile({ id: 'a', label: 'A', sortOrder: 0 }),
+      tile({ id: 'd', label: 'D', sortOrder: 1, direct: true }),
+    ])
+    expect(categories.a.direct).toBeUndefined()
+    expect(categories.d.direct).toBe(true)
+  })
+
   it('returns an empty category record and order for no tiles', () => {
     expect(liveCategoriesFromTiles([])).toEqual({ categories: {}, order: [] })
   })

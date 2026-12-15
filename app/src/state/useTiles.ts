@@ -36,6 +36,8 @@ export interface UseTilesResult {
   reorder: (orderedIds: string[]) => void
   /** Resolves once the server has confirmed the delete. See `apiDeleteTile`'s `reason` for why it might not have happened. */
   deleteTile: (id: string) => Promise<{ ok: true } | { ok: false; reason: 'has_history' | 'unreachable' }>
+  /** Re-reads the tiles from the server (after a server-side change such as making a main tile). */
+  reload: () => Promise<void>
 }
 
 /** A read-only preview built from the legacy static catalog, so the editor is still meaningfully usable with zero backend configured (rule 6) — mutations here only ever touch in-memory state for the session; there is nowhere to persist them without a real `tiles` table. */
@@ -195,5 +197,13 @@ export function useTiles(): UseTilesResult {
     [],
   )
 
-  return { tiles, status, error, addTile, renameTile, setTileColor, hideTile, unhideTile, reorder, deleteTile }
+  const reload = useCallback(async (): Promise<void> => {
+    const server = await apiListTiles()
+    if (server === null) return
+    const pending = getPendingIds('tile')
+    const unconfirmed = getPendingWritesSnapshot()
+    setTiles((prev) => reconcileList(prev, overlayTiles(server, unconfirmed), pending.save, pending.delete, (t) => t.id))
+  }, [])
+
+  return { tiles, status, error, reload, addTile, renameTile, setTileColor, hideTile, unhideTile, reorder, deleteTile }
 }

@@ -1,5 +1,6 @@
 import { useCallback, useState, useSyncExternalStore } from 'react'
-import type { TileDto } from '@/api/tiles'
+import { apiConvertActivityToTile, apiConvertTileToActivity, type TileDto } from '@/api/tiles'
+import { generateId } from '@/domain/scheduling'
 import {
   describeActivityCount,
   describeTransferResult,
@@ -27,6 +28,10 @@ export interface UseActivityTransferResult {
   paste: (tileId: string) => Promise<void>
   copyTo: (tileId: string, names: readonly string[], targetTileId: string) => Promise<void>
   moveTo: (tileId: string, names: readonly string[], targetTileId: string) => Promise<void>
+  /** Makes each named activity a main-row tile that opens its form directly: `copy` keeps the original, otherwise it moves. */
+  makeMainTiles: (tileId: string, names: readonly string[], mode: 'copy' | 'move') => Promise<void>
+  /** Turns a direct tile back into an ordinary activity inside `targetTileId`. */
+  unmakeMainTile: (directTileId: string, targetTileId: string) => Promise<void>
 }
 
 /**
@@ -43,7 +48,7 @@ export function useActivityTransfer(): UseActivityTransferResult {
 
   const enabled = supabaseConfigured && picker !== null
   const rows = picker?.activities.activities
-  const tiles = (picker?.tiles.tiles ?? []).filter((t) => !t.hidden).sort((a, b) => a.sortOrder - b.sortOrder)
+  const tiles = (picker?.tiles.tiles ?? []).filter((t) => !t.hidden && !t.direct).sort((a, b) => a.sortOrder - b.sortOrder)
 
   const activityId = useCallback(
     (tileId: string, name: string): string | null =>
@@ -119,6 +124,55 @@ export function useActivityTransfer(): UseActivityTransferResult {
     [idsFor, picker, run],
   )
 
+  const makeMainTiles = useCallback(
+    async (tileId: string, names: readonly string[], mode: 'copy' | 'move'): Promise<void> => {
+      if (!picker) return
+      const ids = idsFor(tileId, names)
+      if (ids.length === 0) return
+      setBusy(true)
+      setMessage(null)
+      try {
+        let done = 0
+        let failed = false
+        for (const id of ids) {
+          const result = await apiConvertActivityToTile(id, mode === 'copy', generateId())
+          if (!result.ok) {
+            failed = true
+            break
+          }
+          done += 1
+        }
+        if (done > 0) await Promise.all([picker.tiles.reload(), picker.activities.reload(), picker.activityFields.reload()])
+        const base = done > 0 ? `Made ${describeActivityCount(done)} into main tile${done === 1 ? '' : 's'}.` : ''
+        const problem = failed ? 'It couldn’t be made a main tile — try again once you’re online.' : ''
+        setMessage([base, problem].filter(Boolean).join(' ') || null)
+      } finally {
+        setBusy(false)
+      }
+    },
+    [idsFor, picker],
+  )
+
+  const unmakeMainTile = useCallback(
+    async (directTileId: string, targetTileId: string): Promise<void> => {
+      if (!picker) return
+      setBusy(true)
+      setMessage(null)
+      try {
+        const result = await apiConvertTileToActivity(directTileId, targetTileId)
+        if (result.ok) await Promise.all([picker.tiles.reload(), picker.activities.reload()])
+        setMessage(
+          result.ok
+            ? `Moved it into ${tileLabel(targetTileId)}.`
+            : 'It couldn’t be moved back — try again once you’re online.',
+        )
+      } finally {
+        setBusy(false)
+      }
+    },
+    [picker, tileLabel],
+  )
+
   return {
     enabled,
     tiles,
@@ -131,5 +185,7 @@ export function useActivityTransfer(): UseActivityTransferResult {
     paste,
     copyTo,
     moveTo,
+    makeMainTiles,
+    unmakeMainTile,
   }
 }
