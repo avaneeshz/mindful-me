@@ -33,6 +33,7 @@ import { EditLock } from '@/components/ui/EditLock'
 import type { UpdateHeaderButtonInput } from '@/api/headerButtons'
 import type { NewHeaderButtonInput } from '@/domain/headerButtonForm'
 import { useSharedHeaderButtons } from '@/state/HeaderButtonsContext'
+import { useStructureTransfer } from '@/state/useStructureTransfer'
 import { HiddenInSettingsLink } from '@/components/settings/HiddenItemsPanel'
 import type { ActivityList } from '@/domain/types'
 import type { QuickLogInput, QuickLogResult } from '@/state/BoardContext'
@@ -151,7 +152,9 @@ export function HeaderBar({
     renameGroup,
     deleteGroup,
     reorderGroups,
+    reload,
   } = useSharedHeaderButtons()
+  const buttonTransfer = useStructureTransfer(reload)
   const { names: frameNames, rename: renameFrame } = useFrameNames()
   const [formMode, setFormMode] = useState<null | { kind: 'add'; groupId: string } | { kind: 'edit'; button: HeaderButtonConfig }>(
     null,
@@ -297,6 +300,7 @@ export function HeaderBar({
               ;[ids[from], ids[to]] = [ids[to]!, ids[from]!]
               reorderGroups(ids)
             }}
+            transfer={buttonTransfer}
             renderButton={(button) =>
               button.category === 'notes' ? (
                 <NoteButtonPill buttonKey={button.key ?? button.id} label={button.label} />

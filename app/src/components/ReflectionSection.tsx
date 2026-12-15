@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { ImagePlus, Pencil, Trash2 } from 'lucide-react'
 import { EditOverlay } from '@/components/editor/EditOverlay'
 import { CardEditPanel } from '@/components/editor/CardEditPanel'
@@ -11,6 +11,9 @@ import { HiddenInSettingsLink } from '@/components/settings/HiddenItemsPanel'
 import { REORDER_ITEM_ATTR, useSelectableReorder } from '@/components/ui/useSelectableReorder'
 import { useEditMode } from '@/state/EditModeContext'
 import { useReflectionCards } from '@/state/useReflectionCards'
+import { useSharedHeaderButtons } from '@/state/HeaderButtonsContext'
+import { useStructureTransfer } from '@/state/useStructureTransfer'
+import { StructureTransferBar } from '@/components/StructureTransferBar'
 import { REFLECTION_CARDS } from '@/data/reflectionCards'
 import { asCategoryGroups } from '@/domain/reflectionCardGroups'
 import { cn } from '@/lib/utils'
@@ -45,7 +48,14 @@ export function ReflectionSection({ editMode = false }: { editMode?: boolean }) 
     moveGroup,
     hideCard,
     canAddCard,
+    reload: reloadCards,
   } = useReflectionCards()
+  const { reload: reloadButtons } = useSharedHeaderButtons()
+  // A pasted tile brings its own buttons, so both lists are read again.
+  const transfer = useStructureTransfer(() => {
+    reloadCards()
+    reloadButtons()
+  })
   const idBase = useId()
   const { editMode: globalEditMode, toggleStateTilesEdit } = useEditMode()
   const [pendingDelete, setPendingDelete] = useState<number | null>(null)
@@ -66,12 +76,34 @@ export function ReflectionSection({ editMode = false }: { editMode?: boolean }) 
   // them, then drag — the selection travels together, within a category or into another.
   // A press that doesn't move only selects; the pencil opens the editor, and the editor
   // also has Category and Move earlier / later, so dragging is never the only way.
-  const { lanes, draggingId, draggingIds, itemProps, laneRef, isSelected, wobbles, toggleSelected } = useSelectableReorder({
+  const { lanes, selectedIds, draggingId, draggingIds, itemProps, laneRef, isSelected, wobbles, toggleSelected } = useSelectableReorder({
     lanes: rows.map((row) => ({ groupId: row.group.id, buttonIds: row.cards.map(String) })),
     enabled: editMode,
     onCommit: (layout) => report(arrange(layout)),
   })
   const categoryGroups = asCategoryGroups(groups)
+  const selectedCards = selectedIds.map(Number).filter((n) => Number.isInteger(n))
+  const selectedGroupId = rows.find((row) => row.cards.includes(selectedCards[0] ?? -1))?.group.id ?? null
+  const pasteGroupId = selectedGroupId ?? groups[0]?.id ?? null
+  // Ctrl/Cmd + C copies the selected tiles, Ctrl/Cmd + V pastes them (forms only); the bar does it by tapping.
+  useEffect(() => {
+    if (!editMode || !transfer.enabled) return
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return
+      const el = event.target as HTMLElement | null
+      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return
+      if (event.key === 'c' && selectedCards.length > 0) {
+        event.preventDefault()
+        transfer.copyTiles(selectedCards)
+      } else if (event.key === 'v' && transfer.clipboard?.kind === 'state-tiles' && !transfer.busy) {
+        event.preventDefault()
+        void transfer.pasteTiles(pasteGroupId, false)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editMode, transfer, selectedIds.join(','), pasteGroupId])
   // A category's name only earns a heading when there is more than one, or while editing them.
   const showHeadings = editMode || rows.filter((row) => row.cards.length > 0).length > 1
   const shownCount = rows.reduce((total, row) => total + row.cards.length, 0)
@@ -92,6 +124,22 @@ export function ReflectionSection({ editMode = false }: { editMode?: boolean }) 
           disabled={globalEditMode}
         />
       </div>
+
+      {editMode && transfer.enabled && (
+        <div className="mt-lg">
+          <StructureTransferBar
+            kind="state-tiles"
+            selectedCount={selectedCards.length}
+            clipboard={transfer.clipboard}
+            targets={groups.map((g) => ({ id: g.id, label: g.name }))}
+            defaultTargetId={selectedGroupId ?? undefined}
+            busy={transfer.busy}
+            message={transfer.message}
+            onCopy={() => transfer.copyTiles(selectedCards)}
+            onPaste={(targetId, withLog) => void transfer.pasteTiles(targetId, withLog)}
+          />
+        </div>
+      )}
 
       <div className="mt-xl flex flex-col mobile:mt-lg">
         {rows.map((row, index) => {

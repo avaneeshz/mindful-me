@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
   apiCreateReflectionCustomCard,
   apiGetReflectionCardGroups,
@@ -84,9 +84,17 @@ export type CardSaveResult = { ok: true } | { ok: false; message: string }
 export function useReflectionCards() {
   const owner = useAccountOwner()
   const snap = useSyncExternalStore(subscribe, current, () => EMPTY)
+  const [reloadTick, setReloadTick] = useState(0)
+  const forceReload = useRef(false)
+  /** Reads the tiles from the server again (after a paste, which happens server-side). */
+  const reload = useCallback(() => {
+    forceReload.current = true
+    setReloadTick((n) => n + 1)
+  }, [])
 
   useEffect(() => {
-    if (snapshot.owner === owner) return
+    if (snapshot.owner === owner && !forceReload.current) return
+    forceReload.current = false
     if (!owner) {
       publish(EMPTY)
       return
@@ -126,7 +134,7 @@ export function useReflectionCards() {
     return () => {
       cancelled = true
     }
-  }, [owner])
+  }, [owner, reloadTick])
 
   const nameFor = useCallback((card: number) => resolveCardName(snap.names, card, defaultTitle(card)), [snap])
   const imageFor = useCallback((card: number) => snap.images[card] ?? defaultImage(card), [snap])
@@ -299,5 +307,6 @@ export function useReflectionCards() {
     hideCard,
     restoreCard,
     addCard, canAddCard: snap.custom.length < MAX_CUSTOM_CARDS,
+    reload,
   }
 }

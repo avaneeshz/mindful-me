@@ -21,6 +21,7 @@ import {
 import { newTileNoteKey, setNoteButtonsRegistry, setNoteButtonTypesRegistry } from '@/domain/notes'
 import { useBoard } from '@/state/BoardContext'
 import { useSharedHeaderButtons } from '@/state/HeaderButtonsContext'
+import { useStructureTransfer } from '@/state/useStructureTransfer'
 import { cn } from '@/lib/utils'
 
 /** A State Tile (or page) holds every kind of header button except Quick activity when adding. */
@@ -65,8 +66,10 @@ export function TileButtonsPanel({
     renameGroup,
     deleteGroup,
     reorderGroups,
+    reload,
     status,
   } = useSharedHeaderButtons()
+  const buttonTransfer = useStructureTransfer(reload)
   const { state, viewedDate, logQuickLog } = useBoard()
   const board = tileBoard(card)
   const rows = useMemo(() => groupHeaderButtons(board.groups, board.visible), [board.groups, board.visible])
@@ -136,6 +139,8 @@ export function TileButtonsPanel({
               ;[ids[from], ids[to]] = [ids[to]!, ids[from]!]
               reorderGroups(ids)
             }}
+            transfer={buttonTransfer}
+            tileCard={card}
             renderButton={(button) =>
               button.category === 'notes' ? (
                 <NoteButtonPill buttonKey={button.key ?? button.id} label={button.label} />

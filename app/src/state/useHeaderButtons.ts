@@ -92,6 +92,8 @@ export interface UseHeaderButtonsResult {
   /** Its buttons (hidden ones too) move to `moveToId`, or the first other category. The last category can't be deleted. */
   deleteGroup: (id: string, moveToId?: string) => void
   reorderGroups: (orderedIds: string[]) => void
+  /** Reads buttons and categories from the server again (after a paste, which happens server-side). */
+  reload: () => void
 }
 
 /**
@@ -112,6 +114,11 @@ export function useHeaderButtons(): UseHeaderButtonsResult {
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const hasFetchedRef = useRef(false)
+  const [reloadTick, setReloadTick] = useState(0)
+  const reload = useCallback(() => {
+    hasFetchedRef.current = false
+    setReloadTick((n) => n + 1)
+  }, [])
 
   useEffect(() => {
     if (hasFetchedRef.current) return
@@ -193,7 +200,7 @@ export function useHeaderButtons(): UseHeaderButtonsResult {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [reloadTick])
 
   function commit(next: HeaderButtonConfig[]): void {
     setAll(next)
@@ -618,5 +625,6 @@ export function useHeaderButtons(): UseHeaderButtonsResult {
     renameGroup,
     deleteGroup,
     reorderGroups,
+    reload,
   }
 }

@@ -1,9 +1,11 @@
-import { useId, type ReactNode } from 'react'
+import { useEffect, useId, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { AddCategoryControl, AddHeaderButtonChip, CategoryHeading, EditModeControls } from '@/components/HeaderButtonEditor'
 import { layoutFromRows, type HeaderButtonConfig, type HeaderButtonGroup, type HeaderButtonLayout } from '@/domain/headerButtons'
 import type { DragGhost } from '@/components/ui/usePointerReorder'
 import { REORDER_ITEM_ATTR, useSelectableReorder } from '@/components/ui/useSelectableReorder'
+import { StructureTransferBar } from '@/components/StructureTransferBar'
+import type { UseStructureTransferResult } from '@/state/useStructureTransfer'
 import { cn } from '@/lib/utils'
 
 /**
@@ -27,6 +29,8 @@ export function HeaderButtonBoard({
   onDeleteGroup,
   onMoveGroup,
   renderButton,
+  transfer,
+  tileCard = null,
 }: {
   rows: { group: HeaderButtonGroup; buttons: HeaderButtonConfig[] }[]
   groups: HeaderButtonGroup[]
@@ -40,6 +44,10 @@ export function HeaderButtonBoard({
   onDeleteGroup: (id: string) => void
   onMoveGroup: (group: HeaderButtonGroup, direction: -1 | 1) => void
   renderButton: (button: HeaderButtonConfig) => ReactNode
+  /** Copy / paste of the selected buttons (Edit mode). Omitted: no copy and paste. */
+  transfer?: UseStructureTransferResult
+  /** The State Tile these buttons belong to; null for the header's own. */
+  tileCard?: number | null
 }) {
   const idBase = useId()
   const byId = new Map(rows.flatMap((row) => row.buttons).map((b) => [b.id, b]))
@@ -49,7 +57,7 @@ export function HeaderButtonBoard({
   // stays through the drag and after the drop, so it can be found again among
   // dozens, and clears when you press anywhere outside the buttons, press
   // Escape, or leave Edit mode. (All of that lives in `useSelectableReorder`.)
-  const { lanes, draggingId, draggingIds, ghost, itemProps, laneRef, isSelected, wobbles } = useSelectableReorder({
+  const { lanes, selectedIds, draggingId, draggingIds, ghost, itemProps, laneRef, isSelected, wobbles } = useSelectableReorder({
     lanes: layoutFromRows(rows),
     enabled: editMode,
     onCommit: (layout, selectedIds) => {
@@ -64,8 +72,45 @@ export function HeaderButtonBoard({
     },
   })
 
+  // Ctrl/Cmd + C copies the selected buttons, Ctrl/Cmd + V pastes them into the selection's category
+  // (or the first one) — forms only. The bar below does the same by tapping, and offers the log data.
+  const selectedGroupId = rows.find((row) => row.buttons.some((b) => b.id === selectedIds[0]))?.group.id ?? null
+  const pasteTarget = selectedGroupId ?? groups[0]?.id ?? null
+  useEffect(() => {
+    if (!editMode || !transfer?.enabled) return
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return
+      const el = event.target as HTMLElement | null
+      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return
+      if (event.key === 'c' && selectedIds.length > 0) {
+        event.preventDefault()
+        transfer.copyButtons(selectedIds)
+      } else if (event.key === 'v' && transfer.clipboard?.kind === 'header-buttons' && !transfer.busy) {
+        event.preventDefault()
+        void transfer.pasteButtons(pasteTarget, tileCard, false)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [editMode, transfer, selectedIds, pasteTarget, tileCard])
+
   return (
     <div className="flex flex-col">
+      {editMode && transfer?.enabled && (
+        <div className="pb-sm">
+          <StructureTransferBar
+            kind="header-buttons"
+            selectedCount={selectedIds.length}
+            clipboard={transfer.clipboard}
+            targets={groups.map((g) => ({ id: g.id, label: g.name }))}
+            defaultTargetId={selectedGroupId ?? undefined}
+            busy={transfer.busy}
+            message={transfer.message}
+            onCopy={() => transfer.copyButtons(selectedIds)}
+            onPaste={(targetId, withLog) => void transfer.pasteButtons(targetId, tileCard, withLog)}
+          />
+        </div>
+      )}
       {rows.map((row, index) => {
         const ids = lanes.find((lane) => lane.groupId === row.group.id)?.buttonIds ?? []
         if (ids.length === 0 && !editMode) return null
