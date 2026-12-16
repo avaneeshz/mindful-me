@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { loggedFetch } from '@/lib/loggedFetch'
 import { withFrameHeader } from '@/lib/frameFetch'
+import { authStorage } from '@/lib/authStorage'
 
 /**
  * Local-first (rule 6): the app must work fully offline / with no backend
@@ -20,6 +21,9 @@ export const supabase: SupabaseClient | null = supabaseConfigured
       // Database requests also name the frame they are for (lib/frame.ts).
       global: { fetch: withFrameHeader(loggedFetch) },
       auth: {
+        // Makes room and retries when the device is full, instead of losing the
+        // rotated refresh token (which signed people out on the next reload).
+        storage: authStorage,
         persistSession: true,
         autoRefreshToken: true,
         // PKCE for "Continue with Google": the callback carries a `?code=`

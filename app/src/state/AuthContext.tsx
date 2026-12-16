@@ -12,6 +12,8 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { setActivityLogUser } from '@/lib/activityLogger'
 import { checkDeviceStorage, requestPersistentStorage } from '@/lib/storageHealth'
 import { setPendingWritesUser } from './pendingWrites'
+import { freeDeviceStorage } from './deviceStorageCleanup'
+import { setStorageFullHandler } from '@/lib/authStorage'
 import { supabase, supabaseConfigured } from '@/lib/supabaseClient'
 import {
   completeOAuthSignIn,
@@ -46,6 +48,11 @@ interface AuthContextValue {
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null)
+
+// When the device is too full to keep the sign-in, drop disposable caches and
+// let the save retry, rather than sign the person out at the next reload.
+// Only reachable with a backend (the sign-in storage exists only then).
+setStorageFullHandler(() => freeDeviceStorage({ urgent: true, serverBacked: true }))
 
 /**
  * What the app-level gate should show, derived purely from whether a backend
@@ -86,6 +93,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   if (callbackRef.current === null) {
     callbackRef.current = { callback: parseAuthCallback(location.pathname, location.search) }
   }
+
+  // Keep the device caches bounded, so storage never fills up in the first place.
+  useEffect(() => {
+    freeDeviceStorage({ urgent: false, serverBacked: supabaseConfigured })
+  }, [])
 
   useEffect(() => {
     if (!supabase) return

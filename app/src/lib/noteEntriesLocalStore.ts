@@ -1,5 +1,6 @@
 import type { NoteButtonKey, NoteEntry } from '@/domain/notes'
 import { frameKey } from '@/lib/frame'
+import { readStoredText, writeStoredJSON } from '@/lib/storage'
 
 const STORAGE_PREFIX = 'mindful-me:notes:'
 
@@ -23,7 +24,7 @@ function keyFor(buttonKey: NoteButtonKey): string {
  */
 export function loadLocalNoteEntries(buttonKey: NoteButtonKey): NoteEntry[] | null {
   try {
-    const raw = window.localStorage.getItem(keyFor(buttonKey))
+    const raw = readStoredText(keyFor(buttonKey))
     if (!raw) return null
     const parsed: unknown = JSON.parse(raw)
     if (!Array.isArray(parsed)) return null
@@ -50,7 +51,7 @@ export function loadLocalNoteEntries(buttonKey: NoteButtonKey): NoteEntry[] | nu
 
 export function saveLocalNoteEntries(buttonKey: NoteButtonKey, entries: readonly NoteEntry[]): void {
   try {
-    window.localStorage.setItem(keyFor(buttonKey), JSON.stringify(entries))
+    writeStoredJSON(keyFor(buttonKey), entries)
   } catch {
     // In-memory state is still correct; only cross-reload durability is lost.
   }

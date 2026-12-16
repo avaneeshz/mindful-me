@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mapAuthErrorMessage, MIN_PASSWORD_LENGTH, NETWORK_ERROR_MESSAGE, validateEmail, validatePassword } from './auth'
+import { DEVICE_FULL_MESSAGE, mapAuthErrorMessage, MIN_PASSWORD_LENGTH, NETWORK_ERROR_MESSAGE, validateEmail, validatePassword } from './auth'
 
 describe('validateEmail', () => {
   it('rejects an empty or whitespace-only value', () => {
@@ -43,6 +43,11 @@ describe('validatePassword', () => {
 })
 
 describe('mapAuthErrorMessage', () => {
+  it('explains a sign-in the device had no room to keep, in Safari and Chrome wording', () => {
+    expect(mapAuthErrorMessage('QuotaExceededError: The quota has been exceeded.')).toBe(DEVICE_FULL_MESSAGE)
+    expect(mapAuthErrorMessage("QuotaExceededError: Failed to execute 'setItem' on 'Storage': Setting the value of 'sb-x-auth-token' exceeded the quota.")).toBe(DEVICE_FULL_MESSAGE)
+  })
+
   it('maps invalid-credentials failures to a friendly, non-revealing message', () => {
     expect(mapAuthErrorMessage('Invalid login credentials')).toBe(
       "That email or password isn't right. Double-check and try again.",

@@ -1,5 +1,6 @@
 import type { DisplayButtonKey } from '@/domain/displayButtons'
 import { frameKey } from '@/lib/frame'
+import { readStoredText, writeStoredJSON } from '@/lib/storage'
 
 const STORAGE_PREFIX = 'mindful-me:display:'
 
@@ -11,7 +12,7 @@ type DayMap = Record<string, number>
 
 function readMap(buttonKey: DisplayButtonKey): DayMap {
   try {
-    const raw = window.localStorage.getItem(keyFor(buttonKey))
+    const raw = readStoredText(keyFor(buttonKey))
     if (!raw) return {}
     const parsed: unknown = JSON.parse(raw)
     return parsed && typeof parsed === 'object' ? (parsed as DayMap) : {}
@@ -38,7 +39,7 @@ export function saveDisplayValue(buttonKey: DisplayButtonKey, date: string, valu
     } else {
       map[date] = value
     }
-    window.localStorage.setItem(keyFor(buttonKey), JSON.stringify(map))
+    writeStoredJSON(keyFor(buttonKey), map)
   } catch {
     // In-memory state is still correct; only cross-reload durability is lost.
   }
