@@ -1,7 +1,8 @@
-import { useEffect, useId, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { useEffect, useId, type ReactNode } from 'react'
 import * as Popover from '@radix-ui/react-popover'
 import { ClipboardPaste, Copy } from 'lucide-react'
 import { MenuItem } from '@/components/ui/MenuItem'
+import { useLongPressMenu } from '@/components/ui/useLongPressMenu'
 import { createPortal } from 'react-dom'
 import { AddCategoryControl, AddHeaderButtonChip, CategoryHeading, EditModeControls } from '@/components/HeaderButtonEditor'
 import { layoutFromRows, type HeaderButtonConfig, type HeaderButtonGroup, type HeaderButtonLayout } from '@/domain/headerButtons'
@@ -10,9 +11,6 @@ import { REORDER_ITEM_ATTR, useSelectableReorder } from '@/components/ui/useSele
 import { StructureTransferBar } from '@/components/StructureTransferBar'
 import type { UseStructureTransferResult } from '@/state/useStructureTransfer'
 import { cn } from '@/lib/utils'
-
-/** How long a press must last to open a button's menu. */
-const LONG_PRESS_MS = 500
 
 /**
  * The categories and their buttons. Outside Edit mode it just renders them.
@@ -85,25 +83,9 @@ export function HeaderButtonBoard({
 
   // Long press (or right-click) on a button opens its menu: Copy, and Paste into its category. It copies the
   // whole selection when the pressed button is part of it, otherwise just that button.
-  const [menuId, setMenuId] = useState<string | null>(null)
-  const press = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null)
-  const cancelPress = () => {
-    if (press.current) clearTimeout(press.current.timer)
-    press.current = null
-  }
-  useEffect(() => {
-    if (!editMode) setMenuId(null)
-  }, [editMode])
-  useEffect(() => cancelPress, [])
-  const startPress = (id: string, event: ReactPointerEvent) => {
-    if (!transfer?.enabled || event.button !== 0 || (event.target as HTMLElement).closest('[data-reorder-ignore]')) return
-    cancelPress()
-    press.current = { x: event.clientX, y: event.clientY, timer: setTimeout(() => { press.current = null; setMenuId(id) }, LONG_PRESS_MS) }
-  }
-  const movePress = (event: ReactPointerEvent) => {
-    const p = press.current
-    if (p && Math.hypot(event.clientX - p.x, event.clientY - p.y) > 8) cancelPress()
-  }
+  const { menuId, setMenuId, startPress, movePress, cancelPress, openOnContextMenu } = useLongPressMenu<string>({
+    enabled: editMode && !!transfer?.enabled,
+  })
   const copyFrom = (id: string) => transfer?.copyButtons(selectedIds.includes(id) ? selectedIds : [id])
   const groupOf = (id: string) => rows.find((row) => row.buttons.some((b) => b.id === id))?.group.id ?? pasteTarget
   useEffect(() => {
@@ -194,15 +176,7 @@ export function HeaderButtonBoard({
                     onPointerMove={movePress}
                     onPointerUp={cancelPress}
                     onPointerCancel={cancelPress}
-                    onContextMenu={
-                      transfer?.enabled
-                        ? (event) => {
-                            event.preventDefault()
-                            cancelPress()
-                            setMenuId(id)
-                          }
-                        : undefined
-                    }
+                    onContextMenu={openOnContextMenu(id)}
                     style={props.style}
                     data-dragging={props['data-dragging']}
                     data-header-button-id={id}

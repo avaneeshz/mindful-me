@@ -561,9 +561,8 @@ function ItemChip({
       }
       onPointerDown={
         transfer
-          ? (event) => {
-              // Touch and pen: hold to open the menu. A mouse uses the menu button or right-click.
-              if (event.pointerType === 'mouse') return
+          ? () => {
+              // Hold to open the menu (touch, pen and mouse alike); the menu button and right-click do the same.
               longPressed.current = false
               cancelPress()
               pressTimer.current = setTimeout(() => {
