@@ -10,7 +10,8 @@ import type { PendingWrites } from './pendingWritesQueue'
  *
  * No expiry, no pruning: this file only ever stores what it is given.
  */
-const KEY = 'mindful-me:pendingWrites:v1'
+export const PENDING_WRITES_STORAGE_KEY = 'mindful-me:pendingWrites:v1'
+const KEY = PENDING_WRITES_STORAGE_KEY
 
 export function loadPendingWrites(): PendingWrites {
   const stored = readStoredJSON(KEY)

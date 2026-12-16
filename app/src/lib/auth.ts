@@ -15,6 +15,9 @@ export type AuthOutcome =
 
 export const NETWORK_ERROR_MESSAGE = "Can't reach the server. Check your connection and try again."
 
+export const DEVICE_FULL_MESSAGE =
+  'This device is out of storage for mindful-me, so it can’t keep you signed in. Free up some space on this device and try again.'
+
 const NOT_CONFIGURED_MESSAGE = 'Sign-in is not available right now. Please try again later.'
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -67,6 +70,10 @@ export function mapAuthErrorMessage(rawMessage: string | null | undefined): stri
     lower.includes('networkerror') ||
     lower === 'network request failed'
   if (looksLikeNetworkFailure) return NETWORK_ERROR_MESSAGE
+
+  // The browser refused to save the sign-in (`QuotaExceededError`): the account
+  // is fine, this device is out of space for the site even after clearing caches.
+  if (lower.includes('quota')) return DEVICE_FULL_MESSAGE
 
   if (lower.includes('invalid login credentials') || lower.includes('invalid credentials')) {
     return "That email or password isn't right. Double-check and try again."

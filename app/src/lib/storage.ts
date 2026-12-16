@@ -54,3 +54,44 @@ export function canUseDeviceStorage(): boolean {
     return false
   }
 }
+
+/** The stored text under `key`, or null when absent or unreadable. Never throws. */
+export function readStoredText(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Stores `value` as-is, throwing the browser's own error when it is refused —
+ * for callers that must react to a full device (the sign-in storage), not
+ * silently drop the write.
+ */
+export function writeStoredTextOrThrow(key: string, value: string): void {
+  window.localStorage.setItem(key, value)
+}
+
+/** Removes `key`. Never throws. */
+export function removeStored(key: string): void {
+  try {
+    window.localStorage.removeItem(key)
+  } catch {
+    // Nothing to do: an unreadable store has nothing to remove either.
+  }
+}
+
+/** Every key this site has stored on the device, or none when storage is unreadable. Never throws. */
+export function listStoredKeys(): string[] {
+  try {
+    const keys: string[] = []
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const key = window.localStorage.key(i)
+      if (key !== null) keys.push(key)
+    }
+    return keys
+  } catch {
+    return []
+  }
+}

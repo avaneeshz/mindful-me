@@ -29,16 +29,16 @@ These are the reasons a future native app is realistic. Don't regress them.
 
 ### MR-1 · P1 · Storage adapter for all device storage
 
-Eleven files call `localStorage`/`sessionStorage` directly:
+Ten files call `localStorage`/`sessionStorage` directly:
 
-- `lib/displayValuesLocalStore.ts`, `lib/headerButtonsLocalStore.ts`, `lib/noteEntriesLocalStore.ts`, `lib/supplementsLocalStore.ts`
+- `lib/displayValuesLocalStore.ts`, `lib/noteEntriesLocalStore.ts`, `lib/supplementsLocalStore.ts`
 - `lib/interfaceMode.ts`, `lib/googleHealthOAuth.ts` (sessionStorage)
 - `state/localPersistence.ts`, `state/syncQueueStorage.ts`, `state/dismissedActivities.ts`
 - `lumen/data/catalog.ts`, `lumen/lib/store.tsx`
 
-**Fix:** add one `lib/storage.ts` adapter (get/set/remove JSON with the existing fail-closed contract) and route all eleven files through it. On native, only that one file changes (to MMKV or SQLite).
+**Fix:** add one `lib/storage.ts` adapter (get/set/remove JSON with the existing fail-closed contract) and route all ten files through it. On native, only that one file changes (to MMKV or SQLite).
 
-**Progress:** `lib/storage.ts` now exists (`readStoredJSON`/`writeStoredJSON`, synchronous and fail-closed) and the day-off cache (`state/useDayOffs.ts`) uses it. The eleven files above still need moving over.
+**Progress:** `lib/storage.ts` now exists (`readStoredJSON`/`writeStoredJSON`, synchronous and fail-closed) and the day-off cache (`state/useDayOffs.ts`), the header-button snapshot (`lib/headerButtonsLocalStore.ts`), the sign-in storage (`lib/authStorage.ts`) and cache clean-up (`state/deviceStorageCleanup.ts`) use it. The ten files above still need moving over.
 
 **Design note:** React Native's AsyncStorage is async, while MMKV is sync like `localStorage`. Keep the adapter synchronous and plan on MMKV, so the fail-closed callers don't all have to become async.
 
