@@ -1,5 +1,6 @@
 import type { SupplementCompletion } from '@/domain/supplements'
 import { frameKey } from '@/lib/frame'
+import { readStoredText, writeStoredJSON } from '@/lib/storage'
 
 const STORAGE_PREFIX = 'mindful-me:supplements:'
 
@@ -24,7 +25,7 @@ function keyFor(headerButtonId: string, localDate: string): string {
  */
 export function loadLocalSupplementCompletions(headerButtonId: string, localDate: string): SupplementCompletion[] | null {
   try {
-    const raw = window.localStorage.getItem(keyFor(headerButtonId, localDate))
+    const raw = readStoredText(keyFor(headerButtonId, localDate))
     if (!raw) return null
     const parsed: unknown = JSON.parse(raw)
     return Array.isArray(parsed) ? (parsed as SupplementCompletion[]) : null
@@ -39,7 +40,7 @@ export function saveLocalSupplementCompletions(
   entries: readonly SupplementCompletion[],
 ): void {
   try {
-    window.localStorage.setItem(keyFor(headerButtonId, localDate), JSON.stringify(entries))
+    writeStoredJSON(keyFor(headerButtonId, localDate), entries)
   } catch {
     // In-memory state is still correct; only cross-reload durability is lost.
   }
