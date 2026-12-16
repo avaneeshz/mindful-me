@@ -45,6 +45,7 @@ create or replace function internal.state_tile_name_taken(p_user uuid, p_frame s
 returns boolean
 language sql
 stable
+security definer
 set search_path = public, pg_temp
 as $fn$
   select exists (
@@ -83,3 +84,6 @@ drop trigger if exists reflection_card_overrides_unique_name on public.reflectio
 create trigger reflection_card_overrides_unique_name
   before insert or update of name on public.reflection_card_overrides
   for each row execute function internal.assert_state_tile_name_free();
+
+revoke all on function internal.state_tile_name_taken(uuid, smallint, smallint, text) from public, anon;
+grant execute on function internal.state_tile_name_taken(uuid, smallint, smallint, text) to authenticated;
