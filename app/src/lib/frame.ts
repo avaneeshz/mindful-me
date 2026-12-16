@@ -1,3 +1,4 @@
+import { flushDeviceCache } from '@/lib/deviceCache'
 import { readStoredJSON, writeStoredJSON } from '@/lib/storage'
 
 /**
@@ -49,7 +50,8 @@ export function rememberFrame(frame: number): boolean {
 /** Opens `frame`: remembers it and restarts the app in it. A no-op for the current or an invalid frame. */
 export function switchFrame(frame: number): void {
   if (frame === current || !rememberFrame(frame)) return
-  window.location.reload()
+  // Let the last cache writes reach disk first: a reload can cut them off.
+  void flushDeviceCache().then(() => window.location.reload())
 }
 
 /** Test seam: forget the remembered frame and re-read it. */

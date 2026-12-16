@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { localDateISO } from '@/lib/localTime'
+import { readStoredText, writeStoredJSON } from '@/lib/storage'
 
 /**
  * Tile Redesign §5 — the one new piece of state a `manual` disappear rule
@@ -24,7 +25,7 @@ function keyFor(date: Date): string {
  */
 export function loadDismissedNames(date: Date): string[] {
   try {
-    const raw = window.localStorage.getItem(keyFor(date))
+    const raw = readStoredText(keyFor(date))
     if (!raw) return []
     const parsed: unknown = JSON.parse(raw)
     return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : []
@@ -35,7 +36,7 @@ export function loadDismissedNames(date: Date): string[] {
 
 export function saveDismissedNames(date: Date, names: readonly string[]): void {
   try {
-    window.localStorage.setItem(keyFor(date), JSON.stringify(names))
+    writeStoredJSON(keyFor(date), names)
   } catch {
     // In-memory state for this render is still correct; only cross-reload
     // durability is lost for this write — same tradeoff `saveLocalActivities`

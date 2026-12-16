@@ -1,7 +1,7 @@
 import type { ScheduledActivity } from '@/domain/types'
 import { mergeWindowIntoDay, splitByOwnerDay, WINDOW_DAY_OFFSETS } from '@/domain/windowAxis'
 import { localDateISO } from '@/lib/localTime'
-import { tryWriteStoredJSON } from '@/lib/storage'
+import { readStoredText, tryWriteStoredJSON } from '@/lib/storage'
 import { reportStoreWrite } from '@/lib/storageHealth'
 
 const STORAGE_PREFIX = 'mindful-me:board:'
@@ -22,7 +22,7 @@ function keyFor(date: Date): string {
  */
 export function loadLocalActivities(date: Date): ScheduledActivity[] | null {
   try {
-    const raw = window.localStorage.getItem(keyFor(date))
+    const raw = readStoredText(keyFor(date))
     if (!raw) return null
     const parsed: unknown = JSON.parse(raw)
     return Array.isArray(parsed) ? (parsed as ScheduledActivity[]) : null

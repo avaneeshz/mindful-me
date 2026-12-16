@@ -33,6 +33,26 @@ const DATED_SERVER_COPY_PREFIXES = ['mindful-me:board:', 'mindful-me:supplements
 const FRAME_SNAPSHOT_KEYS = ['mindful-me:header-buttons:snapshot', 'mindful-me:header-button-groups:snapshot'] as const
 const NOTES_PREFIX = 'mindful-me:notes:'
 
+/**
+ * Caches kept in the large device cache (IndexedDB) instead of the small
+ * key-value store: every per-day, per-button and per-frame copy. What stays in
+ * the small store is small by nature — the sign-in, the queues of unsynced
+ * changes, preferences — so the sign-in always has room.
+ */
+const DEVICE_CACHE_PREFIXES = [
+  'mindful-me:board:',
+  'mindful-me:supplements:',
+  'mindful-me:dismissed:',
+  'mindful-me:notes:',
+  'mindful-me:display:',
+  'mindful-me:header-buttons:snapshot',
+  'mindful-me:header-button-groups:snapshot',
+] as const
+
+export function isDeviceCacheKey(key: string): boolean {
+  return DEVICE_CACHE_PREFIXES.some((prefix) => key.startsWith(prefix))
+}
+
 const ISO_DATE = /\d{4}-\d{2}-\d{2}/g
 const TRAILING_ISO_DATE = /(\d{4}-\d{2}-\d{2})$/
 
