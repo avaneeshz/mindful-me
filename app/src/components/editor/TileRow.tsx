@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type K
 import { EditableTileRow } from '@/components/editor/EditableTileRow'
 import { CheckCircle2, Circle, Copy, CornerDownRight, Info, LayoutPanelTop, MoreHorizontal, MoveRight, SquareCheck, X } from 'lucide-react'
 import * as Popover from '@radix-ui/react-popover'
+import { MenuItem } from '@/components/ui/MenuItem'
 import * as Dialog from '@radix-ui/react-dialog'
 import { cardsForCategory, effectiveCategories, effectiveCategoryOrder } from '@/data/activities'
 import { isCardLocked, tileProgress, isTileLocked, type TileProgress } from '@/domain/disappear'
@@ -697,18 +698,5 @@ function ItemChip({
         </Popover.Root>
       )}
     </div>
-  )
-}
-
-function MenuItem({ icon, onSelect, children }: { icon: React.ReactNode; onSelect: () => void; children: React.ReactNode }) {
-  return (
-    <button
-      type="button"
-      onClick={onSelect}
-      className="flex min-h-[40px] items-center gap-sm rounded-sm px-sm text-left text-note font-semibold text-ink hover:bg-ink/5"
-    >
-      {icon}
-      {children}
-    </button>
   )
 }
