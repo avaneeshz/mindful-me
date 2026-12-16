@@ -33,6 +33,8 @@ import { EditLock } from '@/components/ui/EditLock'
 import type { UpdateHeaderButtonInput } from '@/api/headerButtons'
 import type { NewHeaderButtonInput } from '@/domain/headerButtonForm'
 import { useSharedHeaderButtons } from '@/state/HeaderButtonsContext'
+import { InlineAlert } from '@/components/ui/InlineAlert'
+import { useStructureTransfer } from '@/state/useStructureTransfer'
 import { HiddenInSettingsLink } from '@/components/settings/HiddenItemsPanel'
 import type { ActivityList } from '@/domain/types'
 import type { QuickLogInput, QuickLogResult } from '@/state/BoardContext'
@@ -143,6 +145,8 @@ export function HeaderBar({
     noteButtons,
     groups,
     notice,
+    error: buttonsError,
+    clearError,
     addButton,
     updateButton,
     hideButton,
@@ -151,7 +155,9 @@ export function HeaderBar({
     renameGroup,
     deleteGroup,
     reorderGroups,
+    reload,
   } = useSharedHeaderButtons()
+  const buttonTransfer = useStructureTransfer(reload)
   const { names: frameNames, rename: renameFrame } = useFrameNames()
   const [formMode, setFormMode] = useState<null | { kind: 'add'; groupId: string } | { kind: 'edit'; button: HeaderButtonConfig }>(
     null,
@@ -297,6 +303,7 @@ export function HeaderBar({
               ;[ids[from], ids[to]] = [ids[to]!, ids[from]!]
               reorderGroups(ids)
             }}
+            transfer={buttonTransfer}
             renderButton={(button) =>
               button.category === 'notes' ? (
                 <NoteButtonPill buttonKey={button.key ?? button.id} label={button.label} />
@@ -314,6 +321,7 @@ export function HeaderBar({
             }
           />
 
+          {buttonsError && <InlineAlert message={buttonsError} onDismiss={clearError} />}
           {notice && (
             <p role="status" className="text-caption font-semibold text-ink-dim">
               {notice}
@@ -340,6 +348,7 @@ export function HeaderBar({
 
           {formMode && (
             <HeaderButtonFormDialog
+              existingButtons={allButtons}
               mode={formMode}
               groups={groups}
               onClose={() => setFormMode(null)}

@@ -1,4 +1,4 @@
-import { supabase } from '@/lib/supabaseClient'
+import { supabase, supabaseForFrame } from '@/lib/supabaseClient'
 import type { NoteButtonKey, NoteEntry } from '@/domain/notes'
 
 /**
@@ -186,9 +186,15 @@ export async function apiDeleteNoteEntry(id: string): Promise<boolean> {
  * the rest of the document from whatever it already has (rule 6) rather than
  * block the whole export on this one optional section.
  */
-export async function apiListNoteEntriesForDate(rangeStart: Date, rangeEnd: Date): Promise<NoteEntry[] | null> {
-  if (!supabase) return null
-  const { data, error } = await supabase.rpc('list_note_entries_for_date', {
+export async function apiListNoteEntriesForDate(
+  rangeStart: Date,
+  rangeEnd: Date,
+  /** Read another frame's entries instead of the frame on screen. */
+  frame?: number,
+): Promise<NoteEntry[] | null> {
+  const client = frame === undefined ? supabase : supabaseForFrame(frame)
+  if (!client) return null
+  const { data, error } = await client.rpc('list_note_entries_for_date', {
     p_range_start: rangeStart.toISOString(),
     p_range_end: rangeEnd.toISOString(),
   })

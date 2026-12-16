@@ -255,6 +255,8 @@ export interface LiveTile {
   sortOrder: number
   /** User-chosen `#rrggbb`, or null/absent for the monochrome default. */
   color?: string | null
+  /** A main-row tile that opens its single activity's form directly. */
+  direct?: boolean
 }
 
 /**
@@ -282,6 +284,7 @@ export function liveCategoriesFromTiles(
       light: '',
       onDeep: 'text-charcoal',
       icon: resolveIcon(tile.iconKey),
+      ...(tile.direct ? { direct: true } : {}),
     }
   }
   return { categories, order: visible.map((t) => t.id) }

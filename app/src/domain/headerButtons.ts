@@ -587,6 +587,22 @@ export function validateGroupName(
   return clash ? 'You already have a category with that name.' : null
 }
 
+/**
+ * The sentence to show when `label` is already the name of another button of this frame (any
+ * category, any state tile, hidden ones included), else null. Names are compared ignoring case and
+ * surrounding spaces, as the server does.
+ */
+export function validateButtonLabelUnique(
+  label: string,
+  buttons: readonly HeaderButtonConfig[],
+  exceptId?: string,
+): string | null {
+  const wanted = label.trim().toLowerCase()
+  if (wanted === '') return null
+  const clash = buttons.some((b) => b.id !== exceptId && b.label.trim().toLowerCase() === wanted)
+  return clash ? `A button called “${label.trim()}” already exists in this frame. Choose a different name.` : null
+}
+
 export interface HeaderButtonRow {
   group: HeaderButtonGroup
   buttons: HeaderButtonConfig[]

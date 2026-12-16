@@ -4,15 +4,15 @@ import { readStoredText, writeStoredJSON } from '@/lib/storage'
 
 const STORAGE_PREFIX = 'mindful-me:display:'
 
-function keyFor(buttonKey: DisplayButtonKey): string {
-  return `${frameKey(STORAGE_PREFIX)}${buttonKey}`
+function keyFor(buttonKey: DisplayButtonKey, frame?: number): string {
+  return `${frameKey(STORAGE_PREFIX, frame)}${buttonKey}`
 }
 
 type DayMap = Record<string, number>
 
-function readMap(buttonKey: DisplayButtonKey): DayMap {
+function readMap(buttonKey: DisplayButtonKey, frame?: number): DayMap {
   try {
-    const raw = readStoredText(keyFor(buttonKey))
+    const raw = readStoredText(keyFor(buttonKey, frame))
     if (!raw) return {}
     const parsed: unknown = JSON.parse(raw)
     return parsed && typeof parsed === 'object' ? (parsed as DayMap) : {}
@@ -26,8 +26,8 @@ function readMap(buttonKey: DisplayButtonKey): DayMap {
  * holding a `{ 'YYYY-MM-DD': number }` map. Local-only (no backend), fail-
  * closed like every other local store in this app.
  */
-export function loadDisplayValue(buttonKey: DisplayButtonKey, date: string): number | null {
-  const value = readMap(buttonKey)[date]
+export function loadDisplayValue(buttonKey: DisplayButtonKey, date: string, frame?: number): number | null {
+  const value = readMap(buttonKey, frame)[date]
   return typeof value === 'number' ? value : null
 }
 

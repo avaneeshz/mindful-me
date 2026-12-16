@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { Timeline } from './Timeline'
-import { ThemeProvider } from '@/state/ThemeContext'
 import type { ActivityList, ScheduledActivity } from '@/domain/types'
 
 const NO_ACTIVITIES: ActivityList = []
@@ -25,8 +24,7 @@ function activity(startMinutes: number, durationMinutes: number, name = 'Homewor
 
 function renderTimeline(now: Date | null = null, activities: ActivityList = NO_ACTIVITIES): string {
   return renderToStaticMarkup(
-    <ThemeProvider>
-      <Timeline
+    <Timeline
         activities={activities}
         selectedSlot={20}
         now={now}
@@ -35,8 +33,7 @@ function renderTimeline(now: Date | null = null, activities: ActivityList = NO_A
         onSelectActivity={() => {}}
         selectedActivityId={null}
         onQuickLog={() => {}}
-      />
-    </ThemeProvider>,
+    />,
   )
 }
 
@@ -79,9 +76,10 @@ describe('no illustrated scenery any more (Section C — flagged reversal)', () 
     expect(html).toContain('bg-surface')
   })
 
-  it('the night strip is a fixed grey, independent of the active theme', () => {
+  it('the night strip is the same white surface as the day strip', () => {
     const html = renderTimeline()
-    expect(html).toContain('bg-night-strip-fixed')
+    expect(html).not.toContain('bg-night-strip-fixed')
+    expect(html).not.toContain('bg-moon-cap')
   })
 
   it('renders no gradient-sky/scenery tokens from the retired illustrated backdrop', () => {

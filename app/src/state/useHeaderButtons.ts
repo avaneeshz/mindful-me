@@ -38,6 +38,7 @@ import {
   saveLocalHeaderButtonGroups,
   saveLocalHeaderButtons,
 } from '@/lib/headerButtonsLocalStore'
+import { isWriteRejection } from '@/api/headerButtons'
 import { supabaseConfigured } from '@/lib/supabaseClient'
 import { useOptionalPickerData } from './PickerDataContext'
 import { getPendingIds, writeThrough } from './pendingWrites'
@@ -73,6 +74,7 @@ export interface UseHeaderButtonsResult {
   groups: HeaderButtonGroup[]
   status: HeaderButtonsStatus
   error: string | null
+  clearError: () => void
   /** Set when a save dropped repeated values (see `dedupeHeaderButtonInput`); cleared by the next save. */
   notice: string | null
   /** `groupId` — the category the new button goes into; omitted, it goes into the first one. */
@@ -92,6 +94,8 @@ export interface UseHeaderButtonsResult {
   /** Its buttons (hidden ones too) move to `moveToId`, or the first other category. The last category can't be deleted. */
   deleteGroup: (id: string, moveToId?: string) => void
   reorderGroups: (orderedIds: string[]) => void
+  /** Reads buttons and categories from the server again (after a paste, which happens server-side). */
+  reload: () => void
 }
 
 /**
@@ -112,6 +116,11 @@ export function useHeaderButtons(): UseHeaderButtonsResult {
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const hasFetchedRef = useRef(false)
+  const [reloadTick, setReloadTick] = useState(0)
+  const reload = useCallback(() => {
+    hasFetchedRef.current = false
+    setReloadTick((n) => n + 1)
+  }, [])
 
   useEffect(() => {
     if (hasFetchedRef.current) return
@@ -193,7 +202,7 @@ export function useHeaderButtons(): UseHeaderButtonsResult {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [reloadTick])
 
   function commit(next: HeaderButtonConfig[]): void {
     setAll(next)
@@ -203,6 +212,29 @@ export function useHeaderButtons(): UseHeaderButtonsResult {
   function commitGroups(next: HeaderButtonGroup[]): void {
     setGroups(next)
     saveLocalHeaderButtonGroups(next)
+  }
+
+  /** Undoes a change the server refused for good, against the latest list (not the one the change started from). */
+  function rollbackButtons(change: (list: HeaderButtonConfig[]) => HeaderButtonConfig[]): void {
+    setAll((prev) => {
+      const next = change(prev)
+      saveLocalHeaderButtons(next)
+      return next
+    })
+  }
+
+  function rollbackGroups(change: (list: HeaderButtonGroup[]) => HeaderButtonGroup[]): void {
+    setGroups((prev) => {
+      const next = change(prev)
+      saveLocalHeaderButtonGroups(next)
+      return next
+    })
+  }
+
+  /** The sentence a refused write carries, or null when it was not a refusal. */
+  function refusalOf(out: { status: string; result: unknown }): string | null {
+    if (out.status !== 'rejected') return null
+    return isWriteRejection(out.result) ? out.result.rejected : 'The server refused this change. Nothing was saved.'
   }
 
   /**
@@ -300,6 +332,12 @@ export function useHeaderButtons(): UseHeaderButtonsResult {
           args: [{ ...input, id, checklistItems: created.checklistItems.map((item) => ({ key: item.key, label: item.label })) }],
           label: `Add header button “${created.label}”`,
         }).then((out) => {
+          const refused = refusalOf(out)
+          if (refused) {
+            rollbackButtons((list) => list.filter((b) => b.id !== id))
+            setError(refused)
+            return
+          }
           if (out.status !== 'ok') setError('Saved on this device — will sync once you’re back online.')
           // Sent only after the create: the move needs the button to exist. A queued create is replayed first (oldest first).
           if (placement && out.status !== 'rejected') queueArrange(placement, `Place “${created.label}” in its category`)
@@ -316,6 +354,7 @@ export function useHeaderButtons(): UseHeaderButtonsResult {
     (rawInput: UpdateHeaderButtonInput & { category: HeaderButtonConfig['category'] }): void => {
       const { input, removed } = dedupeHeaderButtonInput(rawInput)
       setNotice(duplicatesRemovedNotice(input.label, removed))
+      const before = all.find((b) => b.id === input.id)
       const next = all.map((button) => {
         if (button.id !== input.id) return button
         return {
@@ -344,6 +383,12 @@ export function useHeaderButtons(): UseHeaderButtonsResult {
           args: [input],
           label: `Edit header button “${input.label}”`,
         }).then((out) => {
+          const refused = refusalOf(out)
+          if (refused) {
+            if (before) rollbackButtons((list) => list.map((b) => (b.id === before.id ? before : b)))
+            setError(refused)
+            return
+          }
           if (out.status !== 'ok') setError('Saved on this device — will sync once you’re back online.')
         })
       }
@@ -441,6 +486,12 @@ export function useHeaderButtons(): UseHeaderButtonsResult {
           args: [created.id, created.name, tile],
           label: `Add category “${created.name}”`,
         }).then((out) => {
+          const refused = refusalOf(out)
+          if (refused) {
+            rollbackGroups((list) => list.filter((g) => g.id !== created.id))
+            setError(refused)
+            return
+          }
           if (out.status !== 'ok') setError('Saved on this device — will sync once you’re back online.')
         })
       }
@@ -452,6 +503,7 @@ export function useHeaderButtons(): UseHeaderButtonsResult {
   const renameGroup = useCallback(
     (id: string, name: string): void => {
       const trimmed = name.trim()
+      const previous = groups.find((g) => g.id === id)?.name
       commitGroups(groups.map((g) => (g.id === id ? { ...g, name: trimmed } : g)))
       if (supabaseConfigured) {
         void writeThrough({
@@ -463,6 +515,12 @@ export function useHeaderButtons(): UseHeaderButtonsResult {
           label: `Rename category “${trimmed}”`,
           coalesce: true,
         }).then((out) => {
+          const refused = refusalOf(out)
+          if (refused) {
+            if (previous !== undefined) rollbackGroups((list) => list.map((g) => (g.id === id && g.name === trimmed ? { ...g, name: previous } : g)))
+            setError(refused)
+            return
+          }
           if (out.status !== 'ok') setError('Saved on this device — will sync once you’re back online.')
         })
       }
@@ -606,6 +664,7 @@ export function useHeaderButtons(): UseHeaderButtonsResult {
     groups: headerGroups,
     status,
     error,
+    clearError: () => setError(null),
     notice,
     addButton: addButtonSynced,
     updateButton: updateButtonSynced,
@@ -618,5 +677,6 @@ export function useHeaderButtons(): UseHeaderButtonsResult {
     renameGroup,
     deleteGroup,
     reorderGroups,
+    reload,
   }
 }

@@ -300,9 +300,8 @@ function TimelineRow({
         log (`SunMoonLogPopover`) to record a stretch of time in that light
         for the viewed day. It no longer toggles the theme (that is derived
         from the selected slot — `components/ThemeFromSlot.tsx`) and no longer
-        carries a current-period glow. Its colours are fixed identity, not
-        themed: the Sun cap is always light, the Moon cap always dark, in both
-        themes (`--sun-cap-*` / `--moon-cap-*`, index.css).
+        carries a current-period glow. Day and Night share one light cap
+        (`--sun-cap-*`, index.css).
       */}
       <div className="shrink-0 pt-xl">
         <SunMoonLogPopover
@@ -316,7 +315,7 @@ function TimelineRow({
             // `border-line` (theme-adaptive hairline) keeps the cap's edge
             // defined in both themes even though its fill is fixed.
             'border-line',
-            period === 'day' ? 'bg-sun-cap text-sun-cap-ink' : 'bg-moon-cap text-moon-cap-ink',
+            'bg-sun-cap text-sun-cap-ink',
           )}
         />
       </div>
@@ -345,13 +344,8 @@ function TimelineRow({
           }`}
           className={cn(
             'timeline-row relative flex h-timeline-row w-full overflow-hidden rounded-lg mobile:h-timeline-row-sm ipad-land:h-timeline-row-md',
-            // Section C — no illustrated scenery any more (a partial
-            // reversal of the earlier decorative-budget decision, flagged
-            // in the PR description). Day: plain flat surface tone ("white
-            // only"). Night: a fixed grey, independent of the light/dark
-            // theme toggle — the one deliberate exception to "theme flows
-            // through everything" (`--night-strip-fixed`, styles/index.css).
-            period === 'day' ? 'bg-surface' : 'bg-night-strip-fixed',
+            // Day and Night are the same plain white surface.
+            'bg-surface',
           )}
         >
           {indices.map((slot) => {
@@ -411,19 +405,9 @@ function TimelineRow({
                   // against that one surface regardless of which theme the
                   // rest of the app is in; Day's states use `ink` normally,
                   // since its own surface DOES follow the theme.
-                  period === 'day'
-                    ? [
-                        'hover:bg-ink/10 hover:outline hover:outline-1.5 hover:outline-ink-dim',
-                        isSelected && 'z-[2] bg-ink/10 outline outline-2 -outline-offset-2 outline-ink',
-                        isDragOver && 'z-[4] bg-ink/15 outline outline-2.5 -outline-offset-2.5 outline-ink',
-                      ]
-                    : [
-                        'hover:bg-night-strip-fixed-ink/10 hover:outline hover:outline-1.5 hover:outline-night-strip-fixed-ink',
-                        isSelected &&
-                          'z-[2] bg-night-strip-fixed-ink/10 outline outline-2 -outline-offset-2 outline-night-strip-fixed-ink',
-                        isDragOver &&
-                          'z-[4] bg-night-strip-fixed-ink/15 outline outline-2.5 -outline-offset-2.5 outline-night-strip-fixed-ink',
-                      ],
+                  'hover:bg-ink/10 hover:outline hover:outline-1.5 hover:outline-ink-dim',
+                  isSelected && 'z-[2] bg-ink/10 outline outline-2 -outline-offset-2 outline-ink',
+                  isDragOver && 'z-[4] bg-ink/15 outline outline-2.5 -outline-offset-2.5 outline-ink',
                 )}
               >
                 {flags.length > 0 && (
@@ -438,13 +422,13 @@ function TimelineRow({
                     aria-hidden="true"
                     className={cn(
                       'absolute left-1/2 top-1/2 z-[6] flex -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-px rounded-full px-[3px] py-[2px] shadow-elevation-1',
-                      period === 'day' ? 'bg-inv-bg' : 'bg-night-strip-fixed-ink',
+                      'bg-inv-bg',
                     )}
                   >
                     {flags.map((flag) => (
                       <span
                         key={flag}
-                        className={cn('size-[6px] rounded-full', period === 'day' ? 'bg-inv-ink' : 'bg-night-strip-fixed')}
+                        className="size-[6px] rounded-full bg-inv-ink"
                       />
                     ))}
                   </span>
@@ -514,11 +498,7 @@ function TimelineRow({
                       hit-area floor on the button below. An activity (or its
                       tile) the user gave a colour fills with that colour;
                       every other segment is the same flat, theme-aware
-                      wash, with a matching hairline for its edges. The Night row's background is
-                      the one fixed, theme-independent surface (Section C),
-                      so segments drawn on it reach for that surface's own
-                      fixed companion tokens instead, the same reasoning the
-                      slot states above already follow. */}
+                      wash, with a matching hairline for its edges. */}
                   <div
                     aria-hidden="true"
                     className="pointer-events-none absolute inset-0"
@@ -532,11 +512,8 @@ function TimelineRow({
                             boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${fill} 70%, black)`,
                           }
                         : {
-                            background: period === 'day' ? 'var(--line-soft)' : 'var(--night-strip-fixed-line)',
-                            boxShadow:
-                              period === 'day'
-                                ? 'inset 0 0 0 1px var(--line)'
-                                : 'inset 0 0 0 1px var(--night-strip-fixed-ink)',
+                            background: 'var(--line-soft)',
+                            boxShadow: 'inset 0 0 0 1px var(--line)',
                           }
                     }
                   />
@@ -573,19 +550,9 @@ function TimelineRow({
                     }}
                     className={cn(
                       'pointer-events-auto absolute inset-y-0 left-1/2 z-[5] -translate-x-1/2 cursor-pointer',
-                      period === 'day'
-                        ? [
-                            'hover:outline hover:outline-1.5 hover:-outline-offset-1.5 hover:outline-ink-dim',
-                            'focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink',
-                            (isDragOverActivity || isSelectedActivity) &&
-                              'outline outline-2.5 -outline-offset-2.5 outline-ink',
-                          ]
-                        : [
-                            'hover:outline hover:outline-1.5 hover:-outline-offset-1.5 hover:outline-night-strip-fixed-ink',
-                            'focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-night-strip-fixed-ink',
-                            (isDragOverActivity || isSelectedActivity) &&
-                              'outline outline-2.5 -outline-offset-2.5 outline-night-strip-fixed-ink',
-                          ],
+                      'hover:outline hover:outline-1.5 hover:-outline-offset-1.5 hover:outline-ink-dim',
+                      'focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink',
+                      (isDragOverActivity || isSelectedActivity) && 'outline outline-2.5 -outline-offset-2.5 outline-ink',
                     )}
                     style={{
                       width: `max(100%, ${MIN_ACTIVITY_HIT_WIDTH_PX}px)`,
@@ -605,7 +572,7 @@ function TimelineRow({
         {period === 'night' && (
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute top-0 h-timeline-row w-px bg-night-strip-fixed-line mobile:h-timeline-row-sm ipad-land:h-timeline-row-md"
+            className="pointer-events-none absolute top-0 h-timeline-row w-px bg-line mobile:h-timeline-row-sm ipad-land:h-timeline-row-md"
             style={{ left: `${(MIDNIGHT_TICK_POSITION / SLOTS_PER_ROW) * 100}%` }}
           />
         )}
@@ -631,17 +598,13 @@ function TimelineRow({
           <>
             <span
               aria-hidden="true"
-              className={cn(
-                'pointer-events-none absolute top-0 h-timeline-row w-[2px] mobile:h-timeline-row-sm ipad-land:h-timeline-row-md',
-                period === 'day' ? 'bg-ink' : 'bg-night-strip-fixed-ink',
-              )}
+              className="pointer-events-none absolute top-0 h-timeline-row w-[2px] bg-ink mobile:h-timeline-row-sm ipad-land:h-timeline-row-md"
               style={{ left: `${marker * 100}%` }}
             />
             {/* Sits in the band `pt-xl` reserves above the strip. */}
             <span
               className={cn(
-                'pointer-events-none absolute -top-xl z-[6] rounded-sm px-sm py-xs text-nano font-bold',
-                period === 'day' ? 'bg-inv-bg text-inv-ink' : 'bg-night-strip-fixed-ink text-night-strip-fixed',
+                'pointer-events-none absolute -top-xl z-[6] rounded-sm bg-inv-bg px-sm py-xs text-nano font-bold text-inv-ink',
                 markerAnchor,
               )}
               style={{ left: `${marker * 100}%` }}

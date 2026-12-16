@@ -2,6 +2,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { loggedFetch } from '@/lib/loggedFetch'
 import { withFrameHeader } from '@/lib/frameFetch'
 import { authStorage } from '@/lib/authStorage'
+import { getFrame } from '@/lib/frame'
 
 /**
  * Local-first (rule 6): the app must work fully offline / with no backend
@@ -49,3 +50,24 @@ if (!supabaseConfigured && import.meta.env.DEV) {
 // There is no anonymous-auth bootstrap any more — every `auth.uid()` RLS
 // policy and the `no_overlapping_activities` constraint key off a real,
 // authenticated user's session instead.
+
+const frameClients = new Map<number, SupabaseClient>()
+
+/**
+ * A client whose database requests name `frame` instead of the frame on screen — for READING
+ * another frame's data (the PDF export) without switching frames. It borrows the signed-in
+ * session's token from the main client, so it never refreshes or stores a session of its own.
+ * For the frame on screen it is simply the main client.
+ */
+export function supabaseForFrame(frame: number): SupabaseClient | null {
+  if (!supabase) return null
+  if (frame === getFrame()) return supabase
+  const cached = frameClients.get(frame)
+  if (cached) return cached
+  const client = createClient(url!, key!, {
+    global: { fetch: withFrameHeader(loggedFetch, () => frame) },
+    accessToken: async () => (await supabase!.auth.getSession()).data.session?.access_token ?? null,
+  })
+  frameClients.set(frame, client)
+  return client
+}

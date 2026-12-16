@@ -1,21 +1,21 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { Download, Loader2 } from 'lucide-react'
 import { chipVariants } from '@/components/ui/chip'
-import { REFLECTION_CARDS } from '@/data/reflectionCards'
-import { assembleDayExport } from '@/domain/dayExport'
 import type { ActivityList } from '@/domain/types'
-import { apiListNoteEntriesForDate } from '@/api/notes'
-import { downloadDayExportPdf } from '@/lib/dayExportPdf'
-import { loadDisplayValue } from '@/lib/displayValuesLocalStore'
-import { localDateISO, localDayRange } from '@/lib/localTime'
+import { DownloadFramesDialogView } from '@/components/DownloadFramesDialog'
+import { frameDisplayName } from '@/domain/frameNames'
+import {
+  initialFrameSelection,
+  orderedFrames,
+  selectAllFrames,
+  toggleFrame,
+  areAllFramesSelected,
+  type FrameSelection,
+} from '@/domain/frameSelection'
+import { FRAME_COUNT, getFrame } from '@/lib/frame'
 import { cn } from '@/lib/utils'
-import { fieldsForEntry } from '@/domain/activityFields'
-import { rowForLoggedActivity } from '@/domain/colors'
-import { useOptionalPickerData } from '@/state/PickerDataContext'
-
-function reflectionCardTitle(card: number): string {
-  return REFLECTION_CARDS.find((c) => c.number === card)?.title ?? `Card ${card}`
-}
+import { useDayExport } from '@/state/useDayExport'
+import { useFrameNames } from '@/state/useFrameNames'
 
 /**
  * The pure, prop-driven render for the header's download control — split out
@@ -68,13 +68,8 @@ export function DownloadDayButtonView({
 }
 
 /**
- * Header control (row 1) — downloads everything recorded for the viewed
- * calendar day as one PDF. Assembly (`domain/dayExport.ts`) is pure and
- * local-state-only except for one scoped network read (note entries for the
- * day, `apiListNoteEntriesForDate`); if that read fails or there is no
- * backend configured, the export still completes from whatever local state
- * is available (rule 6) — this control never blocks or errors out entirely
- * over one optional section.
+ * Header control (row 1) — opens a pop-up to pick which frames to include, then downloads the viewed
+ * calendar day as one PDF (`state/useDayExport.ts`). The frame on screen is ticked to begin with.
  */
 export function DownloadDayButton({
   viewedDate,
@@ -84,55 +79,39 @@ export function DownloadDayButton({
   /** The board for the viewed day (`state.activities`) — already scoped to this calendar day, see `domain/dayExport.ts`. */
   activities: ActivityList
 }) {
-  const [pending, setPending] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const errorTimeout = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const picker = useOptionalPickerData()
+  const [open, setOpen] = useState(false)
+  const [selection, setSelection] = useState<FrameSelection>(() => initialFrameSelection(getFrame()))
+  const { pending, error, download } = useDayExport(viewedDate, activities)
+  const { names } = useFrameNames()
 
-  async function handleDownload() {
-    if (pending) return
-    setPending(true)
-    setError(null)
-    if (errorTimeout.current) clearTimeout(errorTimeout.current)
-
-    try {
-      const dateKey = localDateISO(viewedDate)
-      const { start, end } = localDayRange(viewedDate)
-      // Fails open: a `null` here (no backend, or the read didn't reach the
-      // server) just means the notes section is empty — never blocks the rest
-      // of the export, which is already sitting in local state.
-      const noteEntries = (await apiListNoteEntriesForDate(start, end)) ?? []
-
-      const data = assembleDayExport({
-        viewedDate,
-        activities,
-        noteEntries,
-        localDisplayValues: {
-          steps: loadDisplayValue('steps', dateKey),
-          // Protein is `synced: true` exactly like Steps — `useDailyValue`'s
-          // `setValue` writes through `saveDisplayValue` into this SAME local
-          // store (see `lib/displayValuesLocalStore.ts`), so this is the same
-          // instant, always-correct-on-this-device read Steps already uses.
-          protein: loadDisplayValue('protein', dateKey),
-        },
-        reflectionCardTitle,
-        fieldsForActivity: (activity) => {
-          const rows = picker?.activities.activities
-          const row = rows ? rowForLoggedActivity(rows, activity.name, activity.path) : null
-          return rows && row && picker ? fieldsForEntry(picker.activityFields.fields, rows, row.id) : undefined
-        },
-      })
-
-      downloadDayExportPdf(data)
-    } catch (err) {
-      // eslint-disable-next-line no-console
-      console.warn('[export] failed to build the day export PDF', err)
-      setError('Could not build the file — try again.')
-      errorTimeout.current = setTimeout(() => setError(null), 4000)
-    } finally {
-      setPending(false)
-    }
+  function openDialog() {
+    setSelection(initialFrameSelection(getFrame()))
+    setOpen(true)
   }
 
-  return <DownloadDayButtonView pending={pending} error={error} onDownload={() => void handleDownload()} />
+  async function handleDownload() {
+    if (await download(orderedFrames(selection))) setOpen(false)
+  }
+
+  return (
+    <>
+      <DownloadDayButtonView pending={pending && !open} error={error && !open ? error : null} onDownload={openDialog} />
+      <DownloadFramesDialogView
+        open={open}
+        frameCount={FRAME_COUNT}
+        frameNames={(frame) => frameDisplayName(frame, names)}
+        selection={selection}
+        pending={pending}
+        error={error}
+        onToggleFrame={(frame) => setSelection((current) => toggleFrame(current, frame))}
+        onToggleAll={() =>
+          setSelection((current) =>
+            areAllFramesSelected(current, FRAME_COUNT) ? new Set<number>() : selectAllFrames(FRAME_COUNT),
+          )
+        }
+        onDownload={() => void handleDownload()}
+        onClose={() => setOpen(false)}
+      />
+    </>
+  )
 }

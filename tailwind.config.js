@@ -82,24 +82,9 @@ export default {
       'inv-bg': 'var(--inv-bg)',
       'inv-ink': 'var(--inv-ink)',
 
-      // The Night timeline strip's one deliberate exception: a fixed grey,
-      // independent of the light/dark theme toggle (stays grey in both
-      // modes) — see index.css's `--night-strip-fixed` for why this is a
-      // literal, not theme-switched like everything else here. The two
-      // companion tokens are what stays legible drawn ON that fixed surface
-      // (the midnight tick, the Night row's own NOW marker) regardless of
-      // which theme the rest of the app is in.
-      'night-strip-fixed': 'var(--night-strip-fixed)',
-      'night-strip-fixed-ink': 'var(--night-strip-fixed-ink)',
-      'night-strip-fixed-line': 'var(--night-strip-fixed-line)',
-
-      // Sun / Moon timeline end-caps — fixed light / fixed dark in BOTH
-      // themes (see index.css). The cap is an identity marker, not a themed
-      // surface, so it never switches under `[data-theme]`.
+      // Sun end-cap (the Day and Night strips share it).
       'sun-cap': 'var(--sun-cap-bg)',
       'sun-cap-ink': 'var(--sun-cap-ink)',
-      'moon-cap': 'var(--moon-cap-bg)',
-      'moon-cap-ink': 'var(--moon-cap-ink)',
 
       // `SyncStatusPill`'s narrow, approved exception to "no colour
       // anywhere" — system-sync semantics only (see index.css for the
