@@ -12,6 +12,15 @@ import type { ActivityRow } from '@/domain/pickerHierarchy'
 import type { ActivityList } from '@/domain/types'
 import { downloadFramesExportPdf, type FrameDayExport } from '@/lib/dayExportPdf'
 import { loadDisplayValue } from '@/lib/displayValuesLocalStore'
+import { apiListDailyValues } from '@/api/dailyValues'
+import { supabaseConfigured } from '@/lib/supabaseClient'
+
+/** One day's Steps/Protein for the export: the server's value when signed in, the no-backend preview's otherwise. Fails open to none. */
+async function dayValue(metric: 'steps' | 'protein', dateKey: string, frame: number): Promise<number | null> {
+  if (!supabaseConfigured) return loadDisplayValue(metric, dateKey, frame)
+  const rows = await apiListDailyValues(metric, frame)
+  return rows?.find((row) => row.localDate === dateKey)?.value ?? null
+}
 import { FRAME_COUNT, getFrame } from '@/lib/frame'
 import { localDateISO, localDayRange } from '@/lib/localTime'
 import { useFrameNames } from '@/state/useFrameNames'
@@ -62,18 +71,17 @@ export function useDayExport(viewedDate: Date, activities: ActivityList): UseDay
         const exports: FrameDayExport[] = await Promise.all(
           ordered.map(async (frame) => {
             // Fails open per frame: an unreachable server just leaves that frame's notes empty.
-            const [noteEntries, setup] = await Promise.all([
+            const [noteEntries, setup, steps, protein] = await Promise.all([
               apiListNoteEntriesForDate(start, end, frame).then((entries) => entries ?? []),
               frameSetup(frame, picker),
+              dayValue('steps', dateKey, frame),
+              dayValue('protein', dateKey, frame),
             ])
             const data: DayExportData = assembleDayExport({
               viewedDate,
               activities,
               noteEntries,
-              localDisplayValues: {
-                steps: loadDisplayValue('steps', dateKey, frame),
-                protein: loadDisplayValue('protein', dateKey, frame),
-              },
+              localDisplayValues: { steps, protein },
               reflectionCardTitle,
               fieldsForActivity: (activity) => {
                 const row = setup.rows ? rowForLoggedActivity(setup.rows, activity.name, activity.path) : null

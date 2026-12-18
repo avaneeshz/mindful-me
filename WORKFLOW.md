@@ -28,7 +28,7 @@ If a branch was accidentally cut from `main`, rebase it onto `develop` before do
 
 ### 2. Build and test on the feature branch
 
-- Local dev needs no backend at all (the app's local-first design means zero `.env` still works) — fine for pure UI work.
+- Local dev still starts with no backend (zero `.env` runs a no-backend preview that keeps data on the device) — fine for pure UI work. Anything about saving, failures or sync needs the test Supabase project: signed in, every write is server-only.
 - If the change needs a schema change, add one migration file to `supabase/migrations/` (`YYYYMMDDHHMMSS_description.sql`, following the existing files' naming) and apply it to the **test** Supabase project only. Never touch the production project from a feature branch.
 - Point the branch's `.env` or its own preview deployment at the test project's credentials to exercise real backend/RLS behavior before it ever reaches `develop`.
 - Run the project's own gates before opening a PR: `npm run typecheck && npm test && npm run build`.

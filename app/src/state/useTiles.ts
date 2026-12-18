@@ -1,13 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { isWriteRejection } from '@/api/headerButtons'
-import { apiDeleteTile, apiListTiles, apiProvisionDefaultTiles, type TileDto } from '@/api/tiles'
+import {
+  apiCreateTile,
+  apiDeleteTile,
+  apiListTiles,
+  apiProvisionDefaultTiles,
+  apiReorderTiles,
+  apiSetTileColor,
+  apiSetTileHidden,
+  apiUpdateTile,
+  type TileDto,
+} from '@/api/tiles'
 import { CATEGORIES, CATEGORY_ORDER } from '@/data/activities'
 import type { CategoryId } from '@/domain/types'
-import { reconcileList } from '@/domain/reconcileList'
 import { generateId } from '@/domain/scheduling'
 import { supabaseConfigured } from '@/lib/supabaseClient'
-import { overlayTiles } from './pendingOverlay'
-import { getPendingIds, getPendingWritesSnapshot, writeThrough } from './pendingWrites'
+import { fromBoolean, fromRejectable, serverWrite, type WriteOutcome } from './serverWrite'
 
 /** Matches `provision_default_tiles()`'s own seed exactly (`20260924060000_tiles.sql`) — Lucide icon names can't be recovered from `CATEGORIES[id].icon` (a component reference, not a stable string), so this is the one place both have to be kept in sync by hand. */
 const LOCAL_ONLY_TILE_ICON: Record<CategoryId, string> = {
@@ -57,15 +64,11 @@ function localOnlyDefaults(): TileDto[] {
  * The effective per-user tile list: fetched from the server with a
  * one-time provision-on-empty bootstrap (mirrors `useHeaderButtons`'s own
  * shape exactly), or a static read-only preview with zero backend
- * configured. Optimistic local updates on every mutation — this is a
- * settings surface, not the fast primary logging path `BoardContext`
- * protects, so unlike `useHeaderButtons` it does not also mirror into
- * `localStorage`; a reload simply re-fetches from the server.
+ * configured. Every change goes through `serverWrite`: shown at once, kept
+ * only if the server confirms it, rolled back with an on-screen notice if
+ * not. Nothing is stored on the device; a reload re-fetches from the server.
  */
-/** The sentence a refused write carries. */
-function refusalText(result: unknown): string {
-  return isWriteRejection(result) ? result.rejected : 'The server refused this change. Nothing was saved.'
-}
+
 
 export function useTiles(): UseTilesResult {
   const [tiles, setTiles] = useState<TileDto[]>(() => (supabaseConfigured ? [] : localOnlyDefaults()))
@@ -106,10 +109,7 @@ export function useTiles(): UseTilesResult {
         setError('Could not load your tiles right now.')
         return
       }
-      // Never let the server's list erase a change it hasn't confirmed yet.
-      const pending = getPendingIds('tile')
-      const unconfirmed = getPendingWritesSnapshot()
-      setTiles((prev) => reconcileList(prev, overlayTiles(server, unconfirmed), pending.save, pending.delete, (t) => t.id))
+      setTiles(server)
       setStatus('ready')
     }
 
@@ -122,78 +122,92 @@ export function useTiles(): UseTilesResult {
   const addTile = useCallback(
     (label: string, iconKey: string): TileDto => {
       const id = generateId()
-      const maxSortOrder = tiles.reduce((max, t) => Math.max(max, t.sortOrder), -1)
+      const maxSortOrder = tilesRef.current.reduce((max, t) => Math.max(max, t.sortOrder), -1)
       const created: TileDto = { id, label, iconKey, sortOrder: maxSortOrder + 1, hidden: false, color: null }
-      setTiles((prev) => [...prev, created])
-      if (supabaseConfigured) {
-        void writeThrough({ action: 'tile.create', entity: 'tile', recordId: id, op: 'save', args: [id, label, iconKey], label: `Add tile “${label}”` }).then(
-          (out) => {
-            if (out.status === 'rejected') {
-              setTiles((prev) => prev.filter((t) => t.id !== id))
-              setError(refusalText(out.result))
-              return
-            }
-            if (out.status !== 'ok') setError('Saved on this device — will sync once you’re back online.')
-          },
-        )
+      if (!supabaseConfigured) {
+        setTiles((prev) => [...prev, created])
+        return created
       }
+      void serverWrite({
+        failure: `Couldn’t add tile “${label}”.`,
+        label: `Add tile “${label}”`,
+        key: `tile:${id}`,
+        apply: () => setTiles((prev) => (prev.some((t) => t.id === id) ? prev : [...prev, created])),
+        rollback: () => setTiles((prev) => prev.filter((t) => t.id !== id)),
+        run: async () => fromRejectable(await apiCreateTile(id, label, iconKey)),
+      })
       return created
     },
-    [tiles],
+    [],
   )
 
-  const renameTile = useCallback((id: string, label: string, iconKey: string): void => {
-    const before = tilesRef.current.find((t) => t.id === id)
-    setTiles((prev) => prev.map((t) => (t.id === id ? { ...t, label, iconKey } : t)))
-    if (supabaseConfigured) {
-      void writeThrough({ action: 'tile.update', entity: 'tile', recordId: id, op: 'save', args: [id, label, iconKey], label: `Edit tile “${label}”` }).then(
-        (out) => {
-          if (out.status === 'rejected') {
-            if (before) setTiles((prev) => prev.map((t) => (t.id === id && t.label === label ? { ...t, label: before.label, iconKey: before.iconKey } : t)))
-            setError(refusalText(out.result))
-            return
-          }
-          if (out.status !== 'ok') setError('Saved on this device — will sync once you’re back online.')
-        },
-      )
-    }
-  }, [])
+  /** Changes one tile's fields on screen, sends them, and restores the tile's previous fields if the server doesn't confirm. */
+  const patchTile = useCallback(
+    (id: string, patch: Partial<TileDto>, words: { failure: string; label: string }, run: () => Promise<WriteOutcome<unknown>>): void => {
+      if (!supabaseConfigured) {
+        setTiles((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)))
+        return
+      }
+      const before = tilesRef.current.find((t) => t.id === id)
+      const previous: Partial<TileDto> = before ? Object.fromEntries(Object.keys(patch).map((k) => [k, before[k as keyof TileDto]])) : {}
+      void serverWrite({
+        ...words,
+        key: `tile:${id}`,
+        apply: () => setTiles((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t))),
+        rollback: () => setTiles((prev) => prev.map((t) => (t.id === id ? { ...t, ...previous } : t))),
+        run,
+      })
+    },
+    [],
+  )
 
-  const setTileColor = useCallback((id: string, color: string | null): void => {
-    setTiles((prev) => prev.map((t) => (t.id === id ? { ...t, color } : t)))
-    if (supabaseConfigured) {
-      void writeThrough({ action: 'tile.setColor', entity: 'tile', recordId: id, op: 'save', args: [id, color], label: `Set tile colour${color ? ` ${color}` : ' to default'}`, coalesce: true }).then(
-        (out) => {
-          if (out.status !== 'ok') setError('Saved on this device — will sync once you’re back online.')
-        },
-      )
-    }
-  }, [])
+  const renameTile = useCallback(
+    (id: string, label: string, iconKey: string): void =>
+      patchTile(id, { label, iconKey }, { failure: `Couldn’t save tile “${label}”.`, label: `Edit tile “${label}”` }, async () =>
+        fromRejectable(await apiUpdateTile(id, label, iconKey)),
+      ),
+    [patchTile],
+  )
 
-  const setHidden = useCallback((id: string, hidden: boolean): void => {
-    setTiles((prev) => prev.map((t) => (t.id === id ? { ...t, hidden } : t)))
-    if (supabaseConfigured) {
-      void writeThrough({ action: 'tile.setHidden', entity: 'tile', recordId: id, op: 'save', args: [id, hidden], label: `${hidden ? 'Hide' : 'Restore'} a tile`, coalesce: true }).then(
-        (out) => {
-          if (out.status !== 'ok') setError('Saved on this device — will sync once you’re back online.')
-        },
+  const setTileColor = useCallback(
+    (id: string, color: string | null): void => {
+      const name = tilesRef.current.find((t) => t.id === id)?.label ?? 'this tile'
+      patchTile(id, { color }, { failure: `Couldn’t change the colour of “${name}”.`, label: `Set tile colour${color ? ` ${color}` : ' to default'}` }, async () =>
+        fromBoolean(await apiSetTileColor(id, color)),
       )
-    }
-  }, [])
+    },
+    [patchTile],
+  )
+
+  const setHidden = useCallback(
+    (id: string, hidden: boolean): void => {
+      const name = tilesRef.current.find((t) => t.id === id)?.label ?? 'this tile'
+      patchTile(id, { hidden }, { failure: `Couldn’t ${hidden ? 'hide' : 'restore'} tile “${name}”.`, label: `${hidden ? 'Hide' : 'Restore'} tile “${name}”` }, async () =>
+        fromBoolean(await apiSetTileHidden(id, hidden)),
+      )
+    },
+    [patchTile],
+  )
 
   const hideTile = useCallback((id: string) => setHidden(id, true), [setHidden])
   const unhideTile = useCallback((id: string) => setHidden(id, false), [setHidden])
 
   const reorder = useCallback((orderedIds: string[]): void => {
     const orderIndex = new Map(orderedIds.map((id, index) => [id, index]))
-    setTiles((prev) => prev.map((t) => (orderIndex.has(t.id) ? { ...t, sortOrder: orderIndex.get(t.id)! } : t)))
-    if (supabaseConfigured) {
-      void writeThrough({ action: 'tile.reorder', entity: 'tile', recordId: 'order', op: 'save', args: [orderedIds], label: 'Reorder tiles', coalesce: true }).then(
-        (out) => {
-          if (out.status !== 'ok') setError('Saved on this device — will sync once you’re back online.')
-        },
-      )
+    const apply = () => setTiles((prev) => prev.map((t) => (orderIndex.has(t.id) ? { ...t, sortOrder: orderIndex.get(t.id)! } : t)))
+    if (!supabaseConfigured) {
+      apply()
+      return
     }
+    const previousOrder = new Map(tilesRef.current.map((t) => [t.id, t.sortOrder]))
+    void serverWrite({
+      failure: 'Couldn’t save the new tile order.',
+      label: 'Reorder tiles',
+      key: 'tile:order',
+      apply,
+      rollback: () => setTiles((prev) => prev.map((t) => (previousOrder.has(t.id) ? { ...t, sortOrder: previousOrder.get(t.id)! } : t))),
+      run: async () => fromBoolean(await apiReorderTiles(orderedIds)),
+    })
   }, [])
 
   const deleteTile = useCallback(
@@ -219,9 +233,7 @@ export function useTiles(): UseTilesResult {
   const reload = useCallback(async (): Promise<void> => {
     const server = await apiListTiles()
     if (server === null) return
-    const pending = getPendingIds('tile')
-    const unconfirmed = getPendingWritesSnapshot()
-    setTiles((prev) => reconcileList(prev, overlayTiles(server, unconfirmed), pending.save, pending.delete, (t) => t.id))
+    setTiles(server)
   }, [])
 
   return { tiles, status, error, reload, addTile, renameTile, setTileColor, hideTile, unhideTile, reorder, deleteTile }
