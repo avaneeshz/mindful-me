@@ -149,7 +149,7 @@ export function runIntent(intent: SyncIntent, reference: Date): Promise<void> {
  * Writes an entry's custom-field values. A brand-new entry with none has nothing to write; an edit
  * with `{}` clears what was there. An entry whose values are unknown (`undefined`) is left alone.
  */
-async function saveFieldValues(activity: ScheduledActivity, isEdit: boolean): Promise<void> {
+export async function saveFieldValues(activity: ScheduledActivity, isEdit: boolean): Promise<void> {
   const values = activity.fieldValues
   if (values === undefined) return
   if (!isEdit && Object.keys(values).length === 0) return

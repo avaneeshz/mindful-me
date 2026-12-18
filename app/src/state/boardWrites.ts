@@ -1,6 +1,8 @@
 import type { ScheduledActivity } from '@/domain/types'
 import type { BoardAction, BoardState } from './boardReducer'
-import { runIntent, type SyncIntent } from './sync'
+import { apiCreateScheduledActivity, apiRescheduleScheduledActivity } from '@/api/scheduledActivities'
+import { runIntent, saveFieldValues, type SyncIntent } from './sync'
+import { reportWriteFailure } from './writeFailures'
 import { serverWrite, type WriteOutcome } from './serverWrite'
 
 /**
@@ -57,6 +59,22 @@ export function refusalReason(error: unknown): string | undefined {
 
 async function send(intent: SyncIntent, reference: Date): Promise<WriteOutcome<undefined>> {
   try {
+    if (intent.kind === 'create' || intent.kind === 'reschedule') {
+      // The activity itself first. Once that is saved it stays on screen, even if its field values then fail.
+      if (intent.kind === 'create') await apiCreateScheduledActivity(intent.activity, reference)
+      else await apiRescheduleScheduledActivity(intent.activity, reference)
+      try {
+        await saveFieldValues(intent.activity, intent.kind === 'reschedule')
+      } catch {
+        const activity = intent.activity
+        reportWriteFailure({
+          title: `“${activity.name ?? 'This activity'}” was saved, but its field values weren’t.`,
+          reason: 'Check your connection and try again.',
+          retry: () => void saveFieldValues(activity, true).catch(() => undefined),
+        })
+      }
+      return { ok: true, result: undefined }
+    }
     await runIntent(intent, reference)
     return { ok: true, result: undefined }
   } catch (error) {

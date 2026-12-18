@@ -189,7 +189,7 @@ export function useReflectionCards() {
       failure: `Couldn’t rename the state tile “${label}”.`,
       label: `Rename state tile “${label}”`,
       key: `stateTile:${card}`,
-      apply: () => publish({ ...snapshot, names: { ...snapshot.names, ...names } }),
+      apply: () => publish({ ...snapshot, names }),
       rollback: () => restore(before.owner, { names: before.names }),
       run: async () => fromCardResult(await apiSetReflectionCardName(card, names[card] ?? null), 'That name can’t be saved.'),
     })
