@@ -508,15 +508,3 @@ describe('button pages', () => {
     for (const scope of scopes) expect(scope).toBeLessThanOrEqual(500)
   })
 })
-
-describe('validateButtonLabelUnique', () => {
-  const button = (id: string, label: string) => ({ id, label }) as unknown as import('./headerButtons').HeaderButtonConfig
-  it('refuses a name another button of the frame already has, ignoring case and spaces', async () => {
-    const { validateButtonLabelUnique } = await import('./headerButtons')
-    const all = [button('1', 'Arm'), button('2', 'Leg')]
-    expect(validateButtonLabelUnique(' arm ', all)).toBe('A button called “arm” already exists in this frame. Choose a different name.')
-    expect(validateButtonLabelUnique('Arm', all, '1')).toBeNull()
-    expect(validateButtonLabelUnique('Hand', all)).toBeNull()
-    expect(validateButtonLabelUnique('', all)).toBeNull()
-  })
-})

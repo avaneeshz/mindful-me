@@ -80,18 +80,6 @@ function publish(next: Snapshot) {
 const defaultTitle = (card: number) => REFLECTION_CARDS.find((c) => c.number === card)?.title ?? `Card ${card}`
 const defaultImage = (card: number) => REFLECTION_CARDS.find((c) => c.number === card)?.image ?? ''
 
-/** The sentence for a name another tile of this frame already has (any tile, shown or hidden), else null. */
-function nameTakenMessage(name: string, exceptCard: number | null): string | null {
-  const wanted = name.trim().replace(/\s+/g, ' ').toLowerCase()
-  if (wanted === '') return null
-  const cards = [...REFLECTION_CARDS.map((c) => c.number), ...snapshot.custom]
-  const clash = cards.some(
-    (card) =>
-      card !== exceptCard && resolveCardName(snapshot.names, card, defaultTitle(card)).trim().replace(/\s+/g, ' ').toLowerCase() === wanted,
-  )
-  return clash ? `A state tile called “${name.trim()}” already exists in this frame. Choose a different name.` : null
-}
-
 export type CardSaveResult = { ok: true } | { ok: false; message: string }
 
 /** The server's answer as a write outcome: a refusal carries the sentence the user sees; anything else "didn't get through". */
@@ -177,8 +165,6 @@ export function useReflectionCards() {
 
   const rename = useCallback(async (card: number, name: string): Promise<CardSaveResult> => {
     const before = snapshot
-    const taken = nameTakenMessage(name, card)
-    if (taken) return { ok: false, message: taken }
     const names = withCardName(before.names, card, name, defaultTitle(card))
     if (!supabaseConfigured) {
       publish({ ...before, names })
@@ -293,8 +279,6 @@ export function useReflectionCards() {
   const addCard = useCallback(async (name: string, imageData: string | null, groupId?: string): Promise<CardSaveResult & { card?: number }> => {
     const before = snapshot
     const trimmed = name.trim().replace(/\s+/g, ' ')
-    const taken = nameTakenMessage(trimmed, null)
-    if (taken) return { ok: false, message: taken }
     if (before.custom.length >= MAX_CUSTOM_CARDS) return { ok: false, message: `You can add up to ${MAX_CUSTOM_CARDS} tiles.` }
     let card: number
     if (supabaseConfigured) {

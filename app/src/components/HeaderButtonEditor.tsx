@@ -7,7 +7,6 @@ import {
   HEADER_BUTTON_CATEGORIES,
   MAX_GROUP_NAME_LENGTH,
   headerButtonCategoryLabel,
-  validateButtonLabelUnique,
   validateGroupName,
   type HeaderButtonCategory,
   type HeaderButtonConfig,
@@ -346,7 +345,6 @@ export function HeaderButtonFormDialog({
   onUpdate,
   lockCategory = false,
   categories = HEADER_BUTTON_CATEGORIES,
-  existingButtons = [],
 }: {
   mode: FormMode
   /** The type was fixed by the caller (an add opened with `category`): no Back to the type list, just Cancel. */
@@ -355,8 +353,6 @@ export function HeaderButtonFormDialog({
   categories?: readonly HeaderButtonCategory[]
   /** The user's categories — the form's Category picker, which is also how a button is moved by tapping. */
   groups: readonly HeaderButtonGroup[]
-  /** Every button of this frame — a name already used by another one is refused. */
-  existingButtons?: readonly HeaderButtonConfig[]
   onClose: () => void
   onCreate: (input: NewHeaderButtonInput, groupId: string) => void
   onUpdate: (input: UpdateHeaderButtonInput & { category: HeaderButtonCategory }, groupId: string) => void
@@ -422,8 +418,7 @@ export function HeaderButtonFormDialog({
   }
 
   async function handleSubmit(): Promise<void> {
-    const validationError =
-      validateHeaderButtonDraft(draft, isEdit) ?? validateButtonLabelUnique(label, existingButtons, existing?.id)
+    const validationError = validateHeaderButtonDraft(draft, isEdit)
     if (validationError) {
       setError(validationError)
       return
