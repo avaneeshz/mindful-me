@@ -2,11 +2,13 @@ import { AnimatePresence, motion } from 'motion/react'
 import { CheckCircle2, CircleAlert, X } from 'lucide-react'
 import { useStore } from '@/lumen/lib/store'
 import { useWriteFailures } from '@/state/useWriteFailures'
-import { dismissWriteFailure } from '@/state/writeFailures'
+import { dismissWriteFailure, MAX_WRITE_FAILURES, retryAllWriteFailures } from '@/state/writeFailures'
 
 export function Toaster() {
   const { toasts, dismissToast } = useStore()
   const failures = useWriteFailures()
+  const hidden = failures.length - MAX_WRITE_FAILURES
+  const canRetryAll = failures.some((f) => f.retry)
   return (
     <div
       aria-live="polite"
@@ -14,7 +16,7 @@ export function Toaster() {
     >
       <AnimatePresence initial={false}>
         {/* Changes that didn't save. They stay until retried or closed, so none is missed. */}
-        {failures.map((f) => (
+        {failures.slice(0, MAX_WRITE_FAILURES).map((f) => (
           <motion.div
             key={f.id}
             layout
@@ -52,6 +54,31 @@ export function Toaster() {
             </button>
           </motion.div>
         ))}
+        {hidden > 0 ? (
+          <motion.div
+            key="write-failures-more"
+            layout
+            role="status"
+            initial={{ opacity: 0, y: 12, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 6, scale: 0.98 }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            className="pointer-events-auto flex w-full max-w-[380px] items-center gap-3 rounded-2xl border border-line/10 bg-surface-3/95 py-1.5 pl-4 pr-1.5 shadow-raised backdrop-blur"
+          >
+            <p className="min-w-0 flex-1 text-xs text-ink-muted">
+              {hidden} more {hidden === 1 ? 'change' : 'changes'} didn’t save.
+            </p>
+            {canRetryAll ? (
+              <button
+                type="button"
+                onClick={retryAllWriteFailures}
+                className="h-9 shrink-0 rounded-full px-3 text-sm font-medium text-accent-ink transition-colors hover:bg-white/[0.06]"
+              >
+                Retry all
+              </button>
+            ) : null}
+          </motion.div>
+        ) : null}
         {toasts.map((t) => (
           <motion.div
             key={t.id}

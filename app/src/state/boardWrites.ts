@@ -57,6 +57,24 @@ export function refusalReason(error: unknown): string | undefined {
   return 'The server refused this change, so nothing was saved.'
 }
 
+/** Sends an activity's field values again; a failure shows its own notice, with Retry. */
+function retryFieldValues(activity: ScheduledActivity): Promise<unknown> {
+  const name = activity.name ?? 'this activity'
+  return serverWrite({
+    failure: `Couldn’t save the field values of “${name}”.`,
+    label: `Save the field values of “${name}”`,
+    key: `scheduledActivity:${activity.id}`,
+    run: async () => {
+      try {
+        await saveFieldValues(activity, true)
+        return { ok: true, result: undefined }
+      } catch (error) {
+        return { ok: false, reason: refusalReason(error) }
+      }
+    },
+  })
+}
+
 async function send(intent: SyncIntent, reference: Date): Promise<WriteOutcome<undefined>> {
   try {
     if (intent.kind === 'create' || intent.kind === 'reschedule') {
@@ -70,7 +88,7 @@ async function send(intent: SyncIntent, reference: Date): Promise<WriteOutcome<u
         reportWriteFailure({
           title: `“${activity.name ?? 'This activity'}” was saved, but its field values weren’t.`,
           reason: 'Check your connection and try again.',
-          retry: () => void saveFieldValues(activity, true).catch(() => undefined),
+          retry: () => void retryFieldValues(activity),
         })
       }
       return { ok: true, result: undefined }
