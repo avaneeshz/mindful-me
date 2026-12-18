@@ -1,3 +1,4 @@
+import { warnBeforeLeaving } from '@/lib/appVisibility'
 import { isWriteRejection } from '@/api/headerButtons'
 import { logActivity } from '@/lib/activityLogger'
 import { isOnline } from '@/lib/connectivity'
@@ -111,6 +112,9 @@ function setSavesInFlight(next: number): void {
 export function getSavesInFlight(): number {
   return savesInFlight
 }
+// Closing or reloading the tab mid-save would cut the request off with no notice: ask first.
+warnBeforeLeaving(() => savesInFlight > 0)
+
 export function subscribeSavesInFlight(listener: () => void): () => void {
   inFlightListeners.add(listener)
   return () => {

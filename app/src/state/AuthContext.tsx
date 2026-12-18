@@ -25,6 +25,7 @@ import {
   type AuthOutcome,
 } from '@/lib/auth'
 import { parseAuthCallback, type AuthCallback } from '@/lib/authRedirect'
+import { clearWriteFailures } from '@/state/writeFailures'
 
 export type AuthStatus = 'loading' | 'signedOut' | 'signedIn'
 
@@ -93,6 +94,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   if (callbackRef.current === null) {
     callbackRef.current = { callback: parseAuthCallback(location.pathname, location.search) }
   }
+
+  // A notice's Retry belongs to the account that made the change: once a different account (or
+  // none) is signed in, it must never send under that account, so the notices go.
+  const accountRef = useRef<string | null | undefined>(undefined)
+  const accountId = status === 'loading' ? undefined : (user?.id ?? null)
+  useEffect(() => {
+    if (accountId === undefined) return
+    if (accountRef.current !== undefined && accountRef.current !== accountId) clearWriteFailures()
+    accountRef.current = accountId
+  }, [accountId])
 
   // Keep the device caches bounded, so storage never fills up in the first place.
   useEffect(() => {

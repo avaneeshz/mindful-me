@@ -16,7 +16,11 @@ export interface WriteFailure {
   retry?: () => void
 }
 
-/** The most notices shown at once: older ones drop off the end. */
+/**
+ * The most notices drawn at once. Every failure is kept, never dropped: past
+ * this many the screen shows a "N more didn't save" line with Retry all, so no
+ * change loses its only way back.
+ */
 export const MAX_WRITE_FAILURES = 4
 
 let failures: readonly WriteFailure[] = []
@@ -27,12 +31,26 @@ function emit(next: readonly WriteFailure[]): void {
   for (const listener of listeners) listener()
 }
 
-/** Adds a notice. The same title shown twice replaces the older one instead of stacking. */
+/**
+ * Adds a notice, newest first. Only an identical refusal (same title and
+ * reason, no Retry) replaces the older one: two different changes that failed
+ * keep a notice and a Retry each, even when their titles read the same.
+ */
 export function reportWriteFailure(failure: Omit<WriteFailure, 'id'>): string {
   const id = crypto.randomUUID()
-  const rest = failures.filter((f) => f.title !== failure.title)
-  emit([{ ...failure, id }, ...rest].slice(0, MAX_WRITE_FAILURES))
+  const rest = failure.retry
+    ? failures
+    : failures.filter((f) => f.retry || f.title !== failure.title || f.reason !== failure.reason)
+  emit([{ ...failure, id }, ...rest])
   return id
+}
+
+/** Retries every failure that can be retried, oldest first so changes go out in the order they were made. */
+export function retryAllWriteFailures(): void {
+  const retryable = failures.filter((f) => f.retry)
+  if (retryable.length === 0) return
+  emit(failures.filter((f) => !f.retry))
+  for (const failure of [...retryable].reverse()) failure.retry?.()
 }
 
 export function dismissWriteFailure(id: string): void {
