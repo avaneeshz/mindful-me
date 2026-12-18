@@ -1,3 +1,4 @@
+import { isWriteRejection } from '@/api/headerButtons'
 import { logActivity } from '@/lib/activityLogger'
 import { isOnline } from '@/lib/connectivity'
 import { reportWriteFailure } from './writeFailures'
@@ -117,4 +118,13 @@ export function fromReasoned<R extends { ok: boolean; reason?: string }>(
 ): WriteOutcome<R> {
   if (value.ok) return { ok: true, result: value }
   return { ok: false, reason: value.reason ? sentenceFor(value.reason) : undefined }
+}
+
+/**
+ * For APIs that answer the saved value, `false`/`null` when the request didn't
+ * get through, or a refusal carrying the server's own sentence (a clashing name).
+ */
+export function fromRejectable(result: unknown): WriteOutcome<unknown> {
+  if (isWriteRejection(result)) return { ok: false, reason: result.rejected }
+  return result === null || result === false ? { ok: false } : { ok: true, result }
 }

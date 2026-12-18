@@ -1,17 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  apiCreateParameterOption,
   apiDeleteParameterOption,
   apiListParameterOptions,
   type ParameterOptionDto,
   type ParameterType,
 } from '@/api/parameterOptions'
-import { reconcileList } from '@/domain/reconcileList'
 import { generateId } from '@/domain/scheduling'
 import { supabaseConfigured } from '@/lib/supabaseClient'
 import { notifyParameterVocabularyChanged } from './parameterOptionsInvalidation'
 import { emptyByParameterType, localOnlyVocabulary } from './parameterOptionsLocalOnly'
-import { overlayParameterOptions } from './pendingOverlay'
-import { getPendingIds, getPendingWritesSnapshot, writeThrough } from './pendingWrites'
+import { fromNullable, serverWrite } from './serverWrite'
 import { provisionDefaultParameterOptionsOnce } from './parameterOptionsProvisioning'
 
 export type ParameterVocabularyStatus = 'idle' | 'loading' | 'ready' | 'error'
@@ -134,17 +133,7 @@ export function useParameterVocabulary(): UseParameterVocabularyResult {
       setError('Could not load your options right now.')
       return
     }
-    // Never let the server's list erase an option it hasn't confirmed yet.
-    const withUnconfirmed = overlayParameterOptions(rows, getPendingWritesSnapshot())
-    setByType((prev) => {
-      const pending = getPendingIds('parameterOption')
-      const grouped = groupByType(withUnconfirmed)
-      const merged = emptyByParameterType<ParameterOptionDto>()
-      for (const type of Object.keys(merged) as ParameterType[]) {
-        merged[type] = reconcileList(prev[type], grouped[type], pending.save, pending.delete, (o) => o.id)
-      }
-      return merged
-    })
+    setByType(groupByType(rows))
     setStatus('ready')
   }, [])
 
@@ -199,7 +188,7 @@ export function useParameterVocabulary(): UseParameterVocabularyResult {
       // visible duplicate that fixes itself with no explanation.
       let isDuplicate = false
       let duplicateId: string | null = null
-      // Local-first (rule 6): materializes instantly, before any round trip.
+      // Shown at once; taken off again if the server doesn't confirm it.
       setByType((prev) => {
         const existing = prev[type].find((o) => o.label === trimmed)
         if (existing) {
@@ -215,22 +204,15 @@ export function useParameterVocabulary(): UseParameterVocabularyResult {
       })
       if (isDuplicate) return duplicateId
       if (!supabaseConfigured) return id
-      const out = await writeThrough<string>({
-        action: 'parameterOption.create',
-        entity: 'parameterOption',
-        recordId: id,
-        op: 'save',
-        args: [type, trimmed, null, id],
+      const out = await serverWrite<string>({
+        failure: `Couldn’t add ${type} option “${trimmed}”.`,
         label: `Add ${type} option “${trimmed}”`,
+        key: `parameterOption:${id}`,
+        rollback: () => setByType((prev) => ({ ...prev, [type]: prev[type].filter((o) => o.id !== id) })),
+        run: async () => fromNullable(await apiCreateParameterOption(type, trimmed, null, id)),
       })
-      const serverId = out.status === 'ok' ? out.result : null
-      if (serverId === null) {
-        setError('Saved on this device — will sync once you’re back online.')
-        // Still resolves with the optimistic id — the local chip already
-        // exists and is kept (rule 6) and retried in the background until the
-        // server confirms; a caller awaiting this can still act on it locally.
-        return id
-      }
+      if (!out.ok) return null
+      const serverId = out.result
       // A genuine cross-device/cross-tab race on the exact same NEW label
       // (found in code review): the server's own dedupe-by-label fix
       // (`create_parameter_option`, `20260925070100_...`) can legitimately
@@ -267,7 +249,7 @@ export function useParameterVocabulary(): UseParameterVocabularyResult {
       const result = await apiDeleteParameterOption(id)
       if (!result.ok) {
         if (result.reason === 'has_history') return { ok: false, skipped: true }
-        setError('Could not remove this right now — try again once you’re back online.')
+        setError('Could not remove this right now. Check your connection and try again.')
         return { ok: false, skipped: false }
       }
 
