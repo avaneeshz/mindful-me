@@ -96,3 +96,27 @@ describe('serverWrite', () => {
     expect(later.ok).toBe(true)
   })
 })
+
+describe('serverWrite rollback order', () => {
+  it('undoes later changes to the same record newest first, then the failed one', async () => {
+    let label = 'X'
+    const first = deferred<WriteOutcome<boolean>>()
+    const rename = (from: string, to: string, run: () => Promise<WriteOutcome<boolean>>) =>
+      serverWrite({ failure: `Rename to ${to} failed.`, label: to, key: 'tile:3', apply: () => (label = to), rollback: () => (label = from), run })
+    const a = rename('X', 'Y', () => first.promise)
+    const b = rename('Y', 'Z', async () => fromBoolean(true))
+    expect(label).toBe('Z')
+    first.resolve(fromBoolean(false))
+    await Promise.all([a, b])
+    expect(label).toBe('X')
+  })
+
+  it('skips apply on the first send when the screen already shows the change, but applies it on Retry', async () => {
+    let applied = 0
+    await serverWrite({ failure: 'f', label: 'l', alreadyApplied: true, apply: () => (applied += 1), run: async () => fromBoolean(false) })
+    expect(applied).toBe(0)
+    getWriteFailures()[0].retry!()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(applied).toBe(1)
+  })
+})

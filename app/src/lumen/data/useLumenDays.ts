@@ -7,6 +7,9 @@ import { loadLocalActivities, saveLocalActivities } from '@/state/localPersisten
 import type { SyncIntent } from '@/state/sync'
 import { activitySyncState, pendingActivityIds, pendingDeleteActivityIds, type SyncQueue } from '@/state/syncQueue'
 import { useSyncQueue } from '@/state/useSyncQueue'
+import { supabaseConfigured } from '@/lib/supabaseClient'
+import { inFlightActivityIds, sendActivityWrite } from '@/state/boardWrites'
+import { dismissWriteFailure, reportWriteFailure } from '@/state/writeFailures'
 import { addDaysISO, daysBetweenISO, LUMEN_AXIS_END, lumenDayDates, lumenHorizonCapFrom } from '@/lumen/domain/lumenDay'
 import { reconcileDays } from '@/lumen/domain/reconcileDays'
 import {
@@ -44,20 +47,30 @@ export interface LumenDays {
   removeReflection: (id: string, card: number) => void
 }
 
+/** The no-backend preview's on-device copy of one date. Signed in, nothing is kept on the device. */
 function loadDate(date: string): ScheduledActivity[] {
+  if (supabaseConfigured) return []
   return loadLocalActivities(dateFromLocalDateISO(date)) ?? []
+}
+
+/** Takes `id` off every date, then puts `version` back on its date (`null` = leave it off). */
+function putVersion(map: ByDate, id: string, version: { date: string; activity: ScheduledActivity } | null): ByDate {
+  const next: ByDate = {}
+  for (const [date, list] of Object.entries(map)) next[date] = list.filter((a) => a.id !== id)
+  if (version) next[version.date] = [...(next[version.date] ?? []), version.activity]
+  return next
 }
 
 /**
  * The real schedule behind one Lumen day — the Lumen counterpart of
  * Classic's `BoardProvider`, over the same storage, API and sync queue.
  *
- * Local-first (rule 6): each calendar date loads instantly from this
- * device's own cache (the same per-date cache Classic reads, so a switch
- * between interfaces shows the same data), then a background read of the
- * server — bounded to the three dates a Lumen day needs (rule 8) — merges in
- * through `reconcileDays`. Every write lands locally first, instantly, and
- * is then queued for the server; the UI never waits on the network.
+ * Read from the server, bounded to the three dates a Lumen day needs
+ * (rule 8). Every change shows at once and is sent straight to the server
+ * (`state/boardWrites.ts`); if the server doesn't confirm it, the activity
+ * goes back to how it was and an on-screen notice names what failed. Nothing
+ * is kept on the device. With no backend configured, the same per-date
+ * preview store Classic uses keeps the data instead.
  *
  * `disabled` (tests / previews) keeps everything in memory.
  */
@@ -113,8 +126,15 @@ export function useLumenDays(dayISO: string, disabled = false): LumenDays {
     const next = { ...byDateRef.current, ...changed }
     byDateRef.current = next
     setByDate(next)
-    if (disabled) return
+    if (disabled || supabaseConfigured) return
     for (const [date, list] of Object.entries(changed)) saveLocalActivities(dateFromLocalDateISO(date), list)
+  }
+
+  /** Puts one activity on screen as a given version — how a change the server didn't confirm is undone, and how Retry shows it again. */
+  function show(id: string, version: { date: string; activity: ScheduledActivity } | null): void {
+    const next = putVersion(byDateRef.current, id, version)
+    byDateRef.current = next
+    setByDate(next)
   }
 
   // Newly viewed day: fill in any of its three dates not loaded yet, from
@@ -133,6 +153,8 @@ export function useLumenDays(dayISO: string, disabled = false): LumenDays {
   // Background reconcile with the server, per viewed day. A failure (or no
   // backend configured — the API returns null) simply leaves the local data
   // in place; the app already works from that alone.
+  const [loadTick, setLoadTick] = useState(0)
+  const loadNoticeRef = useRef<string | null>(null)
   useEffect(() => {
     if (disabled) return
     let cancelled = false
@@ -143,14 +165,28 @@ export function useLumenDays(dayISO: string, disabled = false): LumenDays {
         dateFromLocalDateISO(prev),
         dateFromLocalDateISO(addDaysISO(next, 1)),
       )
-      if (cancelled || server === null) return
+      if (cancelled) return
+      if (loadNoticeRef.current) dismissWriteFailure(loadNoticeRef.current)
+      loadNoticeRef.current = null
+      if (server === null) {
+        if (supabaseConfigured) {
+          loadNoticeRef.current = reportWriteFailure({
+            title: 'Couldn’t load your timeline.',
+            reason: 'What you see may be incomplete. Check your connection and try again.',
+            retry: () => setLoadTick((n) => n + 1),
+          })
+        }
+        return
+      }
       const local = Object.fromEntries(dates.map((date) => [date, byDateRef.current[date] ?? loadDate(date)]))
+      // Only a change still waiting for the server's answer is kept over the server's copy.
+      const inFlight = inFlightActivityIds()
       const merged = reconcileDays(
         dates,
         local,
         server,
-        pendingActivityIds(sync.queueRef.current),
-        pendingDeleteActivityIds(sync.queueRef.current),
+        new Set([...inFlight.save, ...pendingActivityIds(sync.queueRef.current)]),
+        new Set([...inFlight.delete, ...pendingDeleteActivityIds(sync.queueRef.current)]),
       )
       commit(merged)
     })()
@@ -158,23 +194,46 @@ export function useLumenDays(dayISO: string, disabled = false): LumenDays {
       cancelled = true
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dayISO, disabled])
+  }, [dayISO, disabled, loadTick])
 
-  function enqueue(intents: SyncIntent[], date: string) {
-    sync.enqueue(intents, date)
+  /**
+   * Sends the writes for one change. `before`/`after` are the activity's
+   * versions either side of it (`null` = not on screen).
+   */
+  function enqueue(
+    intents: SyncIntent[],
+    date: string,
+    id: string,
+    before: { date: string; activity: ScheduledActivity } | null,
+    after: { date: string; activity: ScheduledActivity } | null,
+  ) {
+    if (disabled) return
+    if (!supabaseConfigured) {
+      sync.enqueue(intents, date)
+      return
+    }
+    const name = (after ?? before)?.activity.name ?? 'this activity'
+    for (const intent of intents) {
+      void sendActivityWrite(intent, dateFromLocalDateISO(date), {
+        name,
+        apply: () => show(id, after),
+        rollback: () => show(id, before),
+      })
+    }
   }
 
   function create(input: Parameters<LumenDays['create']>[0]) {
     const plan = planCreate(dayISO, byDateRef.current, input, horizonCapRef.current)
     if (!plan.ok) return plan
     commit(applyWrite(byDateRef.current, plan.activity, plan.date))
-    enqueue([{ kind: 'create', activity: plan.activity }], plan.date)
+    enqueue([{ kind: 'create', activity: plan.activity }], plan.date, plan.activity.id, null, { date: plan.date, activity: plan.activity })
     return plan
   }
 
   function update(id: string, changes: Parameters<LumenDays['update']>[1]) {
     const plan = planUpdate(dayISO, byDateRef.current, id, changes, horizonCapRef.current)
     if (!plan.ok) return plan
+    const stored = findStored(byDateRef.current, id)
     commit(applyWrite(byDateRef.current, plan.activity, plan.toDate, plan.fromDate))
     // Same split Classic's `deriveSyncIntents` makes: quality, symptoms,
     // notes and field selections ride inside `reschedule`; flags and
@@ -182,7 +241,7 @@ export function useLumenDays(dayISO: string, disabled = false): LumenDays {
     const intents: SyncIntent[] = [{ kind: 'reschedule', activity: plan.activity }]
     if ((plan.before.flags[0] ?? null) !== (plan.activity.flags[0] ?? null)) intents.push({ kind: 'flags', activity: plan.activity })
     if (plan.before.status !== plan.activity.status) intents.push({ kind: 'status', activity: plan.activity })
-    enqueue(intents, plan.toDate)
+    enqueue(intents, plan.toDate, id, stored, { date: plan.toDate, activity: plan.activity })
     return plan
   }
 
@@ -190,13 +249,13 @@ export function useLumenDays(dayISO: string, disabled = false): LumenDays {
     const stored = findStored(byDateRef.current, id)
     if (!stored) return null
     commit(applyRemove(byDateRef.current, id))
-    enqueue([{ kind: 'delete', id }], stored.date)
+    enqueue([{ kind: 'delete', id }], stored.date, id, stored, null)
     return stored
   }
 
   function restore(removed: { date: string; activity: ScheduledActivity }) {
     commit(applyWrite(byDateRef.current, removed.activity, removed.date))
-    enqueue([{ kind: 'restore', id: removed.activity.id }], removed.date)
+    enqueue([{ kind: 'restore', id: removed.activity.id }], removed.date, removed.activity.id, null, removed)
   }
 
   function toggleComplete(id: string) {
@@ -207,7 +266,7 @@ export function useLumenDays(dayISO: string, disabled = false): LumenDays {
       status: stored.activity.status === 'completed' ? 'planned' : 'completed',
     }
     commit(applyWrite(byDateRef.current, activity, stored.date))
-    enqueue([{ kind: 'status', activity }], stored.date)
+    enqueue([{ kind: 'status', activity }], stored.date, id, stored, { date: stored.date, activity })
   }
 
   function setReflection(id: string, card: number, note: string) {
@@ -216,7 +275,7 @@ export function useLumenDays(dayISO: string, disabled = false): LumenDays {
     const others = stored.activity.reflections.filter((entry) => entry.card !== card)
     const activity = { ...stored.activity, reflections: [...others, { card, note }] }
     commit(applyWrite(byDateRef.current, activity, stored.date))
-    enqueue([{ kind: 'addReflection', scheduledActivityId: id, card, note }], stored.date)
+    enqueue([{ kind: 'addReflection', scheduledActivityId: id, card, note }], stored.date, id, stored, { date: stored.date, activity })
   }
 
   function removeReflection(id: string, card: number) {
@@ -224,7 +283,7 @@ export function useLumenDays(dayISO: string, disabled = false): LumenDays {
     if (!stored) return
     const activity = { ...stored.activity, reflections: stored.activity.reflections.filter((entry) => entry.card !== card) }
     commit(applyWrite(byDateRef.current, activity, stored.date))
-    enqueue([{ kind: 'removeReflection', scheduledActivityId: id, card }], stored.date)
+    enqueue([{ kind: 'removeReflection', scheduledActivityId: id, card }], stored.date, id, stored, { date: stored.date, activity })
   }
 
   return {
@@ -233,6 +292,7 @@ export function useLumenDays(dayISO: string, disabled = false): LumenDays {
     horizonCap,
     retrySyncNow: sync.retryNow,
     syncStateOf: (id) => {
+      if (inFlightActivityIds().save.has(id)) return 'pending'
       const state = activitySyncState(sync.queue, id)
       return state === 'rejected' ? 'failed' : state
     },

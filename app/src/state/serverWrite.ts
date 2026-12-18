@@ -17,7 +17,9 @@ import { reportWriteFailure } from './writeFailures'
  * Writes to the same record (`key`) are sent one after another, in the order
  * they were made, so a rename can't overtake the create it depends on. When an
  * earlier write to that record fails, the later ones are not sent: they would
- * be built on a change the server doesn't have.
+ * be built on a change the server doesn't have. Their screen changes are
+ * undone newest first, then the failed one's, so the screen ends exactly
+ * where it was before the first of them.
  */
 export type WriteOutcome<R> =
   | { ok: true; result: R }
@@ -37,6 +39,8 @@ export interface ServerWriteSpec<R> {
   onSuccess?: (result: R) => void
   /** Called after `rollback` on failure, e.g. to put an error into a form. */
   onFailure?: (message: string) => void
+  /** The screen already shows the change (the timeline's reducer applied it): skip `apply` on the first send, use it only on Retry. */
+  alreadyApplied?: boolean
 }
 
 export type ServerWriteResult<R> = { ok: true; result: R } | { ok: false; refused: boolean; message: string }
@@ -45,42 +49,65 @@ export const CONNECTION_REASON = 'Nothing was saved. Check your connection and t
 export const OFFLINE_REASON = 'You’re offline, so nothing was saved. Try again once you’re connected.'
 const BLOCKED_REASON = 'An earlier change to this item didn’t save, so this one wasn’t sent.'
 
-interface Chain {
-  tail: Promise<unknown>
-  /** Incremented every time a write on this key fails; a queued write compares it to see if it must be skipped. */
-  failures: number
+interface Queued {
+  spec: ServerWriteSpec<unknown>
+  /** An earlier write to the same record failed: this one is not sent, and its screen change was already undone. */
+  blocked: boolean
+  settle: (outcome: WriteOutcome<unknown> | 'blocked') => void
 }
-const chains = new Map<string, Chain>()
+const queues = new Map<string, Queued[]>()
+
+async function attempt<R>(spec: ServerWriteSpec<R>): Promise<WriteOutcome<R>> {
+  try {
+    return await spec.run()
+  } catch {
+    return { ok: false }
+  }
+}
+
+/** Sends one record's writes strictly one after another. */
+async function drainQueue(key: string, queue: Queued[]): Promise<void> {
+  while (queue.length > 0) {
+    const head = queue[0]
+    if (head.blocked) {
+      queue.shift()
+      head.settle('blocked')
+      continue
+    }
+    const outcome = await attempt(head.spec)
+    if (!outcome.ok) {
+      // Undo every later change to this record, newest first, before the failed one undoes its own.
+      for (let i = queue.length - 1; i >= 1; i -= 1) {
+        if (queue[i].blocked) continue
+        queue[i].blocked = true
+        queue[i].spec.rollback?.()
+      }
+    }
+    queue.shift()
+    head.settle(outcome)
+  }
+  queues.delete(key)
+}
+
+function sendInOrder(key: string, spec: ServerWriteSpec<unknown>): Promise<WriteOutcome<unknown> | 'blocked'> {
+  return new Promise((settle) => {
+    const existing = queues.get(key)
+    const queue = existing ?? []
+    queue.push({ spec, blocked: false, settle })
+    if (!existing) {
+      queues.set(key, queue)
+      void drainQueue(key, queue)
+    }
+  })
+}
 
 /** Sends one change. Resolves once the server has answered (or the request failed). */
 export async function serverWrite<R>(spec: ServerWriteSpec<R>): Promise<ServerWriteResult<R>> {
-  spec.apply?.()
+  if (!spec.alreadyApplied) spec.apply?.()
 
-  const attempt = async (): Promise<WriteOutcome<R>> => {
-    try {
-      return await spec.run()
-    } catch {
-      return { ok: false }
-    }
-  }
-
-  let outcome: WriteOutcome<R> | 'blocked'
-  if (spec.key) {
-    const chain = chains.get(spec.key) ?? { tail: Promise.resolve(), failures: 0 }
-    chains.set(spec.key, chain)
-    const failuresBefore = chain.failures
-    const mine = chain.tail.then(async () => {
-      if (chain.failures !== failuresBefore) return 'blocked' as const
-      const result = await attempt()
-      if (!result.ok) chain.failures += 1
-      return result
-    })
-    chain.tail = mine.catch(() => undefined)
-    outcome = await mine
-    if (chains.get(spec.key)?.tail === chain.tail) chains.delete(spec.key)
-  } else {
-    outcome = await attempt()
-  }
+  const outcome = (spec.key ? await sendInOrder(spec.key, spec as ServerWriteSpec<unknown>) : await attempt(spec)) as
+    | WriteOutcome<R>
+    | 'blocked'
 
   if (outcome !== 'blocked' && outcome.ok) {
     logActivity({ kind: 'save', summary: `Saved: ${spec.label}` })
@@ -91,14 +118,15 @@ export async function serverWrite<R>(spec: ServerWriteSpec<R>): Promise<ServerWr
   const refused = outcome !== 'blocked' && Boolean(outcome.reason)
   const reason =
     outcome === 'blocked' ? BLOCKED_REASON : outcome.reason ? outcome.reason : isOnline() ? CONNECTION_REASON : OFFLINE_REASON
-  spec.rollback?.()
+  // A blocked write's screen change was already undone, in the right order, when the earlier one failed.
+  if (outcome !== 'blocked') spec.rollback?.()
   spec.onFailure?.(reason)
   logActivity({ kind: 'save', level: 'error', summary: `Not saved: ${spec.label}`, detail: { reason } })
   reportWriteFailure({
     title: spec.failure,
     reason,
     // A refusal won't change on a second try; anything else might.
-    retry: refused ? undefined : () => void serverWrite(spec),
+    retry: refused ? undefined : () => void serverWrite({ ...spec, alreadyApplied: false }),
   })
   return { ok: false, refused, message: reason }
 }
