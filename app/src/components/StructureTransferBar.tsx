@@ -2,6 +2,7 @@ import { useId, useState } from 'react'
 import { ClipboardPaste, Copy } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { fieldClass, labelClass } from '@/components/ui/formField'
+import { REORDER_ITEM_ATTR } from '@/components/ui/useSelectableReorder'
 import { describeStructureCount, type StructureClipboard } from '@/domain/structureClipboard'
 
 /**
@@ -39,7 +40,13 @@ export function StructureTransferBar({
   if (selectedCount === 0 && pending === 0 && !message) return null
 
   return (
-    <section aria-label="Copy and paste" className="flex flex-col gap-sm rounded-md border border-line p-md" data-reorder-ignore="">
+    // Pressing in the bar must not clear the selection it acts on (the board clears it on any press outside its items).
+    <section
+      aria-label="Copy and paste"
+      className="flex flex-col gap-sm rounded-md border border-line p-md"
+      data-reorder-ignore=""
+      {...{ [REORDER_ITEM_ATTR]: '' }}
+    >
       <div className="flex flex-wrap items-center gap-sm">
         {selectedCount > 0 && (
           <Button type="button" variant="outline" onClick={onCopy} disabled={busy}>

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type DragEvent } from 'react'
 import { EditableTileRow } from '@/components/editor/EditableTileRow'
 import { CheckCircle2, Circle, Copy, CornerDownRight, Info, LayoutPanelTop, MoreHorizontal, MoveRight, SquareCheck, X } from 'lucide-react'
 import * as Popover from '@radix-ui/react-popover'
@@ -175,20 +175,31 @@ function LoggingTileRow({
     setDraggingCard(null)
   }
 
-  /** Ctrl/Cmd+C copies the focused (or ticked) activities; Ctrl/Cmd+V pastes into this tile. */
-  function onListKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (!transfer.enabled || !openCategory || !(event.ctrlKey || event.metaKey)) return
-    if (event.key.toLowerCase() === 'c') {
-      const name = (event.target as HTMLElement).closest<HTMLElement>('[data-activity-name]')?.dataset.activityName
-      const names = selecting && selected.size > 0 ? [...selected] : name ? [name] : []
-      if (names.length === 0) return
-      event.preventDefault()
-      transfer.copy(openCategory, names)
-    } else if (event.key.toLowerCase() === 'v' && transfer.clipboard) {
-      event.preventDefault()
-      void transfer.paste(openCategory)
+  /**
+   * Ctrl/Cmd+C copies the focused (or ticked) activities; Ctrl/Cmd+V pastes into the open tile. Listens on
+   * the window while a tile is open, so paste works straight after opening it, without first focusing a chip.
+   */
+  useEffect(() => {
+    if (!transfer.enabled || !openCategory) return
+    const tileId = openCategory
+    function onKeyDown(event: globalThis.KeyboardEvent) {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return
+      const target = event.target as HTMLElement | null
+      if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return
+      if (event.key.toLowerCase() === 'c') {
+        const name = target?.closest<HTMLElement>('[data-activity-name]')?.dataset.activityName
+        const names = selecting && selected.size > 0 ? [...selected] : name ? [name] : []
+        if (names.length === 0) return
+        event.preventDefault()
+        transfer.copy(tileId, names)
+      } else if (event.key.toLowerCase() === 'v' && transfer.clipboard) {
+        event.preventDefault()
+        void transfer.paste(tileId)
+      }
     }
-  }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [transfer, openCategory, selecting, selected])
 
   return (
     <div>
@@ -347,7 +358,7 @@ function LoggingTileRow({
                 </>
               )}
               {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- keyboard shortcuts for the whole list */}
-              <div className={cn('item-chip-row', atCapacity && 'opacity-40')} onKeyDown={onListKeyDown}>
+              <div className={cn('item-chip-row', atCapacity && 'opacity-40')}>
                 {openCards.map((card) => (
                   <ItemChip
                     key={card.name}
