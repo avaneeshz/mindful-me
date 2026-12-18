@@ -23,9 +23,9 @@ function datesBetween(fromISO: string, toISO: string): string[] {
  * [firstDay − 1, lastDay + 1] (the neighbours a Lumen day's 6 AM → 6 AM
  * window needs).
  *
- * Local-first like everything else: this device's per-date cache shows at
- * once, then one bounded server read replaces it for the dates the server
- * returned. Nothing here writes; the Today screen owns writes.
+ * One bounded server read for the range. With no backend configured, the
+ * per-date preview store is read instead. Nothing here writes; the Today
+ * screen owns writes.
  *
  * `lumenDays(day)` is the day's axis, ready for the Lumen day helpers.
  */
@@ -79,8 +79,9 @@ export function useLumenRange(firstDayISO: string, dayCount: number, refreshKey:
   }
 }
 
+/** The no-backend preview's on-device copy. Signed in, nothing is kept on the device, so the range starts empty until the server answers. */
 function loadLocal(fromISO: string, toISO: string): ByDate {
   return Object.fromEntries(
-    datesBetween(fromISO, toISO).map((d) => [d, loadLocalActivities(dateFromLocalDateISO(d)) ?? []]),
+    datesBetween(fromISO, toISO).map((d) => [d, supabaseConfigured ? [] : (loadLocalActivities(dateFromLocalDateISO(d)) ?? [])]),
   )
 }

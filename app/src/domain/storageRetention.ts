@@ -56,6 +56,46 @@ export function isDeviceCacheKey(key: string): boolean {
 const ISO_DATE = /\d{4}-\d{2}-\d{2}/g
 const TRAILING_ISO_DATE = /(\d{4}-\d{2}-\d{2})$/
 
+/**
+ * Every copy of the account's data a signed-in device used to keep before the
+ * server became the only store. None is read any more while signed in.
+ * Outboxes are never selected (like the queues): they hold nothing new, and an
+ * empty one costs nothing.
+ */
+const FORMER_DEVICE_COPY_PREFIXES = [
+  'mindful-me:board:',
+  'mindful-me:supplements:',
+  'mindful-me:notes:',
+  'mindful-me:display:',
+  'mindful-me:header-buttons:snapshot',
+  'mindful-me:header-button-groups:snapshot',
+  'mindful-me:state-tiles:',
+  'mindful-me:state-tile-notes:',
+  'mindful-me:frame-names:',
+  'mindful-me:day-offs',
+] as const
+
+/**
+ * Steps values an older version kept only on this device. `useStepsBackfill`
+ * uploads them and removes them itself once the server has every one, so the
+ * clean-up never touches them.
+ */
+function isStepsDeviceValue(key: string): boolean {
+  return key.startsWith('mindful-me:display:') && key.endsWith('steps')
+}
+
+/**
+ * Signed in, with nothing older left waiting to be sent: every former device
+ * copy of the account's data, so none stays readable on the device.
+ */
+export function selectFormerDeviceCopies(keys: readonly string[], input: { serverBacked: boolean; nothingPending: boolean }): string[] {
+  if (!input.serverBacked || !input.nothingPending) return []
+  return keys.filter(
+    (key) =>
+      FORMER_DEVICE_COPY_PREFIXES.some((prefix) => key.startsWith(prefix)) && !key.includes(':outbox') && !isStepsDeviceValue(key),
+  )
+}
+
 export interface RetentionInput {
   keys: readonly string[]
   /** `YYYY-MM-DD`, the device's local today. */
@@ -115,7 +155,9 @@ export function selectDisposableKeys(input: RetentionInput): string[] {
   const guarded = protectedDates(input.unsyncedText)
   const dropOtherFrames = input.urgent && input.serverBacked && input.nothingPending
 
+  const formerCopies = new Set(selectFormerDeviceCopies(input.keys, input))
   return input.keys.filter((key) => {
+    if (formerCopies.has(key)) return true
     if (key.startsWith(DISMISSED_PREFIX)) {
       const date = key.slice(DISMISSED_PREFIX.length)
       return TRAILING_ISO_DATE.test(date) && date < dismissedKeepFrom

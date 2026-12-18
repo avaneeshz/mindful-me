@@ -48,6 +48,9 @@ import { apiListScheduledActivities, apiNextActivityStartAfter } from '@/api/sch
 import { daysBetweenISO } from '@/domain/quickLog'
 import type { FieldSelections, ScheduledActivity } from '@/domain/types'
 import { useLiveActivityCatalogSync } from './useLiveActivityCatalogSync'
+import { supabaseConfigured } from '@/lib/supabaseClient'
+import { inFlightActivityIds, sendBoardWrite, sendBoardWrites } from './boardWrites'
+import { dismissWriteFailure, reportWriteFailure } from './writeFailures'
 
 /** One quick-log stretch, anchored to the calendar day it STARTS on (rule 2) — which may not be the day on screen. */
 export interface QuickLogInput {
@@ -161,6 +164,8 @@ function addLocalDays(date: Date, days: number): Date {
  * just what overlaps the page, since a stretch may reach past the window.
  */
 function localNeighbourhood(date: Date, exceptIds: ReadonlySet<string>): ScheduledActivity[] {
+  // Signed in, nothing is kept on the device: the server checks overlaps with the days around it.
+  if (supabaseConfigured) return []
   const result: ScheduledActivity[] = []
   for (let offset = -2; offset <= 2; offset += 1) {
     for (const activity of loadLocalActivities(addLocalDays(date, offset)) ?? []) {
@@ -187,6 +192,9 @@ export interface BoardProviderProps {
 
 export function BoardProvider({ children, now: fixedNow }: BoardProviderProps) {
   const isTest = fixedNow !== undefined
+  // The server is the only store: changes go straight to it and the board is read from it.
+  // With no backend configured, the board is an on-device preview instead.
+  const serverMode = !isTest && supabaseConfigured
   const now = useDeviceClock(fixedNow)
 
   // PICKER-CUSTOM-1 — mounted once, for the board's whole lifetime, so
@@ -211,7 +219,7 @@ export function BoardProvider({ children, now: fixedNow }: BoardProviderProps) {
   // reconciles against the server. Only a genuinely first-ever run (nothing
   // in local storage yet, viewing today) falls back to the demo seed content.
   const [state, dispatch] = useReducer(boardReducer, undefined, () => {
-    const activities = isTest ? createSeedActivities() : loadWindowForDate(viewedDate, now)
+    const activities = isTest ? createSeedActivities() : serverMode ? [] : loadWindowForDate(viewedDate, now)
     return createInitialState(activities, now)
   })
 
@@ -263,10 +271,12 @@ export function BoardProvider({ children, now: fixedNow }: BoardProviderProps) {
     lastActionRef.current = null
     if (state === prev) return
 
-    if (!isTest) saveLocalWindow(viewedDate, state.activities)
-    if (!isTest && action) {
-      enqueue(deriveSyncIntents(action, prev, state), localDateISO(viewedDate))
+    if (isTest) return
+    if (!serverMode) {
+      saveLocalWindow(viewedDate, state.activities)
+      return
     }
+    if (action) sendBoardWrites(deriveSyncIntents(action, prev, state), prev, state, viewedDate, dispatch)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state, viewedDate, isTest])
 
@@ -290,6 +300,8 @@ export function BoardProvider({ children, now: fixedNow }: BoardProviderProps) {
   // so the latter silently erased local data. `reconcileServerActivities`
   // is what tells them apart, using the durable retry queue as the record of
   // which activities are still unconfirmed — see its own doc comment.
+  const [loadTick, setLoadTick] = useState(0)
+  const loadNoticeRef = useRef<string | null>(null)
   useEffect(() => {
     if (isTest) return
     let cancelled = false
@@ -300,20 +312,35 @@ export function BoardProvider({ children, now: fixedNow }: BoardProviderProps) {
       const start = new Date(dateFromLocalMinutes(viewedDate, WINDOW_START).getTime() - 1)
       const end = dateFromLocalMinutes(viewedDate, WINDOW_END)
       const serverRows = await apiListScheduledActivities(start, end, viewedDate)
-      if (cancelled || serverRows === null) return
+      if (cancelled) return
+      if (loadNoticeRef.current) dismissWriteFailure(loadNoticeRef.current)
+      loadNoticeRef.current = null
+      if (serverRows === null) {
+        if (serverMode) {
+          loadNoticeRef.current = reportWriteFailure({
+            title: 'Couldn’t load your timeline.',
+            reason: 'What you see may be incomplete. Check your connection and try again.',
+            retry: () => setLoadTick((n) => n + 1),
+          })
+        }
+        return
+      }
       const server = serverRows.filter(overlapsWindow)
+      // Only a change still waiting for the server's answer is kept over the server's copy.
+      const inFlight = inFlightActivityIds()
+      const legacyPending = pendingActivityIds(queueRef.current)
       const merged = reconcileServerActivities(
         latestStateRef.current.activities,
         server,
-        pendingActivityIds(queueRef.current),
-        pendingDeleteActivityIds(queueRef.current),
+        new Set([...inFlight.save, ...legacyPending]),
+        new Set([...inFlight.delete, ...pendingDeleteActivityIds(queueRef.current)]),
       )
       dispatch({ type: 'hydrate', activities: merged })
     })()
     return () => {
       cancelled = true
     }
-  }, [isTest, viewedDate])
+  }, [isTest, viewedDate, loadTick])
 
   // How far past 06:00 a stretch may reach: only the window's activities are
   // loaded, so the first activity logged AFTER the window (however many days
@@ -391,7 +418,8 @@ export function BoardProvider({ children, now: fixedNow }: BoardProviderProps) {
     if (isTest) return
     const normalized = new Date(date.getFullYear(), date.getMonth(), date.getDate())
     setViewedDateState(normalized)
-    trackedDispatch({ type: 'hydrate', activities: loadWindowForDate(normalized, now) })
+    // Signed in, the new day starts empty and the load effect fills it from the server.
+    trackedDispatch({ type: 'hydrate', activities: serverMode ? [] : loadWindowForDate(normalized, now) })
   }
 
   function discardSyncItem(itemId: string): void {
@@ -458,6 +486,11 @@ export function BoardProvider({ children, now: fixedNow }: BoardProviderProps) {
         fieldValues: input.fieldValues,
       },
     )
+    if (serverMode) {
+      // Not on screen, so nothing to undo here if it fails: the notice says what didn't save.
+      void sendBoardWrite({ kind: 'create', activity: committed }, null, null, startDay, dispatch)
+      return { ok: true }
+    }
     saveLocalActivities(startDay, [...(loadLocalActivities(startDay) ?? []), committed])
     enqueue([{ kind: 'create', activity: committed }], localDateISO(startDay))
     return { ok: true }

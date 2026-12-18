@@ -1,6 +1,6 @@
 import type { DisplayButtonKey } from '@/domain/displayButtons'
 import { frameKey } from '@/lib/frame'
-import { readStoredText, writeStoredJSON } from '@/lib/storage'
+import { readStoredText, removeStored, writeStoredJSON } from '@/lib/storage'
 
 const STORAGE_PREFIX = 'mindful-me:display:'
 
@@ -94,4 +94,9 @@ export function localOnlyDisplayValues(
   serverDates: ReadonlySet<string>,
 ): DisplayValueHistoryEntry[] {
   return localEntries.filter((entry) => !serverDates.has(entry.date))
+}
+
+/** Removes this frame's device copy of one button's values — once the server is known to hold every one. */
+export function clearLocalDisplayValues(buttonKey: DisplayButtonKey): void {
+  removeStored(keyFor(buttonKey))
 }

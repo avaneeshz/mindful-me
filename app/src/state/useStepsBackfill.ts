@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { apiListDailyValues, apiSetDailyValue } from '@/api/dailyValues'
-import { listLocalDisplayValues, localOnlyDisplayValues } from '@/lib/displayValuesLocalStore'
+import { clearLocalDisplayValues, listLocalDisplayValues, localOnlyDisplayValues } from '@/lib/displayValuesLocalStore'
 import { supabaseConfigured } from '@/lib/supabaseClient'
 
 /**
@@ -61,9 +61,12 @@ export function useStepsBackfill(): void {
       if (cancelled || serverEntries === null) return
 
       const serverDates = new Set(serverEntries.map((entry) => entry.localDate))
-      for (const entry of localOnlyDisplayValues(localEntries, serverDates)) {
-        void apiSetDailyValue('steps', entry.date, entry.value)
-      }
+      const missing = localOnlyDisplayValues(localEntries, serverDates)
+      void Promise.all(missing.map((entry) => apiSetDailyValue('steps', entry.date, entry.value))).then((saved) => {
+        // The server now holds every value: the device copy is no longer needed, and is removed.
+        // Anything not confirmed stays, and is tried again on the next load.
+        if (!cancelled && saved.every((value) => value !== null)) clearLocalDisplayValues('steps')
+      })
     })
 
     return () => {

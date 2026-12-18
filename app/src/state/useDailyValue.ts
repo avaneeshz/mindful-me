@@ -1,27 +1,23 @@
 import { useEffect, useRef, useState } from 'react'
-import { apiListDailyValues } from '@/api/dailyValues'
+import { apiListDailyValues, apiSetDailyValue } from '@/api/dailyValues'
 import type { DisplayButtonKey } from '@/domain/displayButtons'
 import { loadDisplayValue, saveDisplayValue } from '@/lib/displayValuesLocalStore'
 import { supabaseConfigured } from '@/lib/supabaseClient'
-import { getPendingIds, writeThrough } from './pendingWrites'
+import { fromNullable, serverWrite } from './serverWrite'
 
 /**
- * A `synced: true` display-value button's (Steps, Protein) per-day
- * number — local-first (rule 6) with a background sync to `public.
- * daily_values`, generalizing `DisplayValueButton`'s own local-counter
- * pattern (`lib/displayValuesLocalStore.ts`) rather than replacing it: the
- * SAME local store is still the instant, always-correct source on this
- * device (and the only one at all when no backend is configured); a
- * configured Supabase project is a background mirror the UI never blocks on,
- * the exact same shape `state/useNoteEntries.ts` already established for
- * note entries.
+ * A `synced: true` display-value button's (Steps, Protein) per-day number,
+ * read from `public.daily_values`. A new value shows at once and is sent
+ * straight away; if the server doesn't confirm it, the previous value comes
+ * back and an on-screen notice says so. Nothing is stored on the device
+ * while a backend is configured; with none, the value lives in the
+ * no-backend preview store only.
  *
  * `metricKey` is the `public.daily_values.metric_key` value (`'protein'` or
- * `'steps'`); `buttonKey`/`dayKey` key the LOCAL cache, same as every
- * other display-value button. `enabled` lets `DisplayValueButton` call this
- * hook unconditionally (rules of hooks) while skipping every effect for a
- * button that isn't actually a synced one — never issuing a request for an
- * invalid `metric_key`.
+ * `'steps'`); `buttonKey`/`dayKey` key the no-backend preview store.
+ * `enabled` lets `DisplayValueButton` call this hook unconditionally (rules
+ * of hooks) while skipping every effect for a button that isn't actually a
+ * synced one — never issuing a request for an invalid `metric_key`.
  */
 export function useDailyValue(
   metricKey: string,
@@ -29,19 +25,19 @@ export function useDailyValue(
   dayKey: string,
   enabled: boolean,
 ): { value: number | null; setValue: (next: number | null) => void } {
-  const [value, setLocalValue] = useState<number | null>(() => (enabled ? loadDisplayValue(buttonKey, dayKey) : null))
+  const [value, setShownValue] = useState<number | null>(() =>
+    enabled && !supabaseConfigured ? loadDisplayValue(buttonKey, dayKey) : null,
+  )
+  const valueRef = useRef(value)
+  valueRef.current = value
   const hasFetchedRef = useRef<string | null>(null)
 
-  // Local-cache re-read whenever the header date moves — mirrors the plain
-  // local-counter path in `DisplayValueButton` exactly.
   useEffect(() => {
     if (!enabled) return
-    setLocalValue(loadDisplayValue(buttonKey, dayKey))
+    setShownValue(supabaseConfigured ? null : loadDisplayValue(buttonKey, dayKey))
   }, [enabled, buttonKey, dayKey])
 
-  // Background reconciliation with the server's authoritative history —
-  // fetched once per (metric, day-key change), never blocking the value
-  // already shown from the local cache above (rule 6).
+  // Fetched once per (metric, day-key change).
   useEffect(() => {
     if (!enabled || !supabaseConfigured) return
     if (hasFetchedRef.current === dayKey) return
@@ -50,14 +46,7 @@ export function useDailyValue(
     apiListDailyValues(metricKey).then((entries) => {
       if (cancelled || entries === null) return
       const match = entries.find((entry) => entry.localDate === dayKey)
-      if (match === undefined) return
-      // A value the user entered that the server hasn't confirmed yet must not
-      // be replaced by the server's older one.
-      if (getPendingIds('dailyValue').save.has(`${metricKey}:${dayKey}`)) return
-      // Server wins once it answers — same reconciliation shape
-      // `BoardContext`'s hydrate and `useNoteEntries` already follow.
-      saveDisplayValue(buttonKey, dayKey, match.value)
-      setLocalValue(match.value)
+      setShownValue(match === undefined ? null : match.value)
     })
     return () => {
       cancelled = true
@@ -66,25 +55,23 @@ export function useDailyValue(
 
   function setValue(next: number | null) {
     if (!enabled) return
-    // Local-first (rule 6): visible and durable on this device before any
-    // network round-trip even starts.
-    saveDisplayValue(buttonKey, dayKey, next)
-    setLocalValue(next)
-
-    // "Each entry REPLACES the day's value" — the server RPC only accepts a
-    // real non-negative integer (clearing/blanking stays a local-only
-    // affordance, same as Steps' own blank-clears-it behaviour).
-    if (supabaseConfigured && next !== null) {
-      void writeThrough({
-        action: 'dailyValue.set',
-        entity: 'dailyValue',
-        recordId: `${metricKey}:${dayKey}`,
-        op: 'save',
-        args: [metricKey, dayKey, next],
-        label: `Set ${metricKey} for ${dayKey} to ${next}`,
-        coalesce: true,
-      })
+    if (!supabaseConfigured) {
+      saveDisplayValue(buttonKey, dayKey, next)
+      setShownValue(next)
+      return
     }
+    // "Each entry REPLACES the day's value" — the server RPC only accepts a
+    // real non-negative integer, so a blank can't be saved there.
+    if (next === null) return
+    const before = valueRef.current
+    void serverWrite({
+      failure: `Couldn’t save ${metricKey} for ${dayKey}.`,
+      label: `Set ${metricKey} for ${dayKey} to ${next}`,
+      key: `dailyValue:${metricKey}:${dayKey}`,
+      apply: () => setShownValue(next),
+      rollback: () => setShownValue(before),
+      run: async () => fromNullable(await apiSetDailyValue(metricKey, dayKey, next)),
+    })
   }
 
   return { value, setValue }

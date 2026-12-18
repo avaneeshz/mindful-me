@@ -16,6 +16,7 @@ import { NeedsAttentionPage } from '@/routes/NeedsAttentionPage'
 import { PosPage } from '@/modules/pos'
 import { POS_ENABLED } from '@/lib/featureFlags'
 import { StorageNotice } from '@/components/StorageNotice'
+import { WriteFailureNotices } from '@/components/WriteFailureNotices'
 import { AuthProvider, resolveGateView, useAuth } from '@/state/AuthContext'
 import { BoardProvider, useBoard } from '@/state/BoardContext'
 import { PickerDataProvider } from '@/state/PickerDataContext'
@@ -229,6 +230,7 @@ function AuthedApp({ now }: { now?: Date }) {
               />
             </div>
           </div>
+          <WriteFailureNotices />
           </EditModeProvider>
         </BoardProvider>
       </HeaderButtonsProvider>
