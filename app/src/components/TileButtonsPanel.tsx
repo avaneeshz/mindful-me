@@ -203,7 +203,6 @@ export function TileButtonsPanel({
 
       {formMode && (
         <HeaderButtonFormDialog
-          existingButtons={allButtons}
           mode={formMode}
           groups={board.groups}
           categories={TILE_BUTTON_CATEGORIES}

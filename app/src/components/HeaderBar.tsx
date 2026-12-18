@@ -348,7 +348,6 @@ export function HeaderBar({
 
           {formMode && (
             <HeaderButtonFormDialog
-              existingButtons={allButtons}
               mode={formMode}
               groups={groups}
               onClose={() => setFormMode(null)}
