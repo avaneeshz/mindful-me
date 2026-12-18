@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { apiListDailyValues, apiSetDailyValue } from '@/api/dailyValues'
 import type { DisplayButtonKey } from '@/domain/displayButtons'
-import { listLocalDisplayValues, saveDisplayValue, type DisplayValueHistoryEntry } from '@/lib/displayValuesLocalStore'
+import { listLocalDisplayValues, saveDisplayValue, sortDisplayValueHistory, type DisplayValueHistoryEntry } from '@/lib/displayValuesLocalStore'
 import { supabaseConfigured } from '@/lib/supabaseClient'
+import { fromNullable, serverWrite } from './serverWrite'
 
 export type DisplayValueHistoryStatus = 'idle' | 'loading' | 'ready' | 'error'
 
@@ -44,72 +45,69 @@ export function useDisplayValueHistory(
   synced: boolean,
   active: boolean,
 ): UseDisplayValueHistoryResult {
-  const [entries, setEntries] = useState<DisplayValueHistoryEntry[]>(() => listLocalDisplayValues(buttonKey))
+  // Signed in, a synced button's history is the server's; only the no-backend preview reads the device copy.
+  const fromServer = synced && supabaseConfigured
+  const [entries, setEntries] = useState<DisplayValueHistoryEntry[]>(() => (fromServer ? [] : listLocalDisplayValues(buttonKey)))
+  const entriesRef = useRef(entries)
+  entriesRef.current = entries
   const [status, setStatus] = useState<DisplayValueHistoryStatus>('idle')
   const [error, setError] = useState<string | null>(null)
   const [pendingDate, setPendingDate] = useState<string | null>(null)
-  const hasFetchedRef = useRef(false)
 
-  // Re-read the local cache every time this history is opened — it may have
-  // changed since the last time (a day-value edit made elsewhere on this
-  // device, e.g. via the plain setter on a different viewed day).
+  // Read again every time the history is opened: a value may have changed since.
   useEffect(() => {
     if (!active) return
-    setEntries(listLocalDisplayValues(buttonKey))
-  }, [active, buttonKey])
-
-  useEffect(() => {
-    if (!active || !synced || hasFetchedRef.current) return
-    if (!supabaseConfigured) {
+    if (!fromServer) {
+      setEntries(listLocalDisplayValues(buttonKey))
       setStatus('ready')
       return
     }
-    hasFetchedRef.current = true
     let cancelled = false
     setStatus('loading')
     apiListDailyValues(metricKey).then((server) => {
       if (cancelled) return
       if (server === null) {
         setStatus('error')
-        setError('Could not load your saved history — showing what’s saved on this device.')
+        setError('Could not load your saved history. Check your connection and try again.')
         return
       }
-      // Server wins once it answers — same reconciliation shape
-      // `useDailyValue`/`useNoteEntries` already follow. Every server row is
-      // folded into the SAME local cache (not a separate list) so the plain
-      // per-day setter and this history view can never disagree about what
-      // a given day's value is.
-      for (const row of server) {
-        saveDisplayValue(buttonKey, row.localDate, row.value)
-      }
-      setEntries(listLocalDisplayValues(buttonKey))
+      setEntries(sortDisplayValueHistory(Object.fromEntries(server.map((row) => [row.localDate, row.value]))))
+      setError(null)
       setStatus('ready')
     })
     return () => {
       cancelled = true
     }
-  }, [active, synced, metricKey, buttonKey])
+  }, [active, fromServer, metricKey, buttonKey])
 
   const updateEntry = useCallback(
     async (date: string, value: number): Promise<void> => {
-      setPendingDate(date)
       setError(null)
-
-      // Local-first (rule 6): visible and durable on this device before any
-      // network round-trip even starts.
-      saveDisplayValue(buttonKey, date, value)
-      setEntries(listLocalDisplayValues(buttonKey))
-
-      if (synced && supabaseConfigured) {
-        const server = await apiSetDailyValue(metricKey, date, value)
-        if (server === null) {
-          setError('Saved on this device — will sync once you’re back online.')
-        }
+      if (!fromServer) {
+        saveDisplayValue(buttonKey, date, value)
+        setEntries(listLocalDisplayValues(buttonKey))
+        return
       }
-
+      const before = entriesRef.current.find((e) => e.date === date)
+      const put = (next: number | undefined) =>
+        setEntries((prev) => {
+          const map: Record<string, number> = Object.fromEntries(prev.map((e) => [e.date, e.value]))
+          if (next === undefined) delete map[date]
+          else map[date] = next
+          return sortDisplayValueHistory(map)
+        })
+      setPendingDate(date)
+      await serverWrite({
+        failure: `Couldn’t save ${metricKey} for ${date}.`,
+        label: `Set ${metricKey} for ${date} to ${value}`,
+        key: `dailyValue:${metricKey}:${date}`,
+        apply: () => put(value),
+        rollback: () => put(before?.value),
+        run: async () => fromNullable(await apiSetDailyValue(metricKey, date, value)),
+      })
       setPendingDate(null)
     },
-    [buttonKey, metricKey, synced],
+    [buttonKey, metricKey, fromServer],
   )
 
   return { entries, status, error, pendingDate, updateEntry }

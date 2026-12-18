@@ -1,4 +1,4 @@
-import { supabase } from '@/lib/supabaseClient'
+import { supabase, supabaseForFrame } from '@/lib/supabaseClient'
 
 /** A synced per-day metric value — see `public.daily_values` / `daily_value_dto`. */
 export interface DailyValueEntry {
@@ -22,10 +22,8 @@ function dtoToClient(dto: DailyValueDto): DailyValueEntry {
 /**
  * "Each entry REPLACES the day's value" (Protein) — an upsert keyed on
  * (metric, day). Returns `null` on failure to reach/read the server (no
- * backend configured, or the write didn't land) rather than throwing — the
- * caller already holds the local-first copy (rule 6) and treats `null` as
- * "still saved on this device, will retry on next load", mirroring
- * `apiCreateNoteEntry`.
+ * backend configured, or the write didn't land) rather than throwing; the
+ * caller undoes the change on screen and says it wasn't saved.
  */
 export async function apiSetDailyValue(
   metricKey: string,
@@ -53,12 +51,17 @@ export async function apiSetDailyValue(
  * reach/read the server, so a caller can tell "genuinely nothing logged"
  * from "couldn't check".
  */
-export async function apiListDailyValues(metricKey: string): Promise<DailyValueEntry[] | null> {
-  if (!supabase) return null
-  const { data, error } = await supabase.rpc('list_daily_values', { p_metric_key: metricKey })
+export async function apiListDailyValues(
+  metricKey: string,
+  /** Read another frame's values instead of the frame on screen. */
+  frame?: number,
+): Promise<DailyValueEntry[] | null> {
+  const client = frame === undefined ? supabase : supabaseForFrame(frame)
+  if (!client) return null
+  const { data, error } = await client.rpc('list_daily_values', { p_metric_key: metricKey })
   if (error) {
     // eslint-disable-next-line no-console
-    console.warn('[dailyValues] list_daily_values failed — staying on local data', error.message)
+    console.warn('[dailyValues] list_daily_values failed', error.message)
     return null
   }
   return ((data ?? []) as DailyValueDto[]).map(dtoToClient)

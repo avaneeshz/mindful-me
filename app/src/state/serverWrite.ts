@@ -101,13 +101,36 @@ function sendInOrder(key: string, spec: ServerWriteSpec<unknown>): Promise<Write
   })
 }
 
+/** How many changes are on their way to the server right now — the header's "Saving…" state. */
+let savesInFlight = 0
+const inFlightListeners = new Set<() => void>()
+function setSavesInFlight(next: number): void {
+  savesInFlight = next
+  for (const listener of inFlightListeners) listener()
+}
+export function getSavesInFlight(): number {
+  return savesInFlight
+}
+export function subscribeSavesInFlight(listener: () => void): () => void {
+  inFlightListeners.add(listener)
+  return () => {
+    inFlightListeners.delete(listener)
+  }
+}
+
 /** Sends one change. Resolves once the server has answered (or the request failed). */
 export async function serverWrite<R>(spec: ServerWriteSpec<R>): Promise<ServerWriteResult<R>> {
   if (!spec.alreadyApplied) spec.apply?.()
 
-  const outcome = (spec.key ? await sendInOrder(spec.key, spec as ServerWriteSpec<unknown>) : await attempt(spec)) as
-    | WriteOutcome<R>
-    | 'blocked'
+  setSavesInFlight(savesInFlight + 1)
+  let outcome: WriteOutcome<R> | 'blocked'
+  try {
+    outcome = (spec.key ? await sendInOrder(spec.key, spec as ServerWriteSpec<unknown>) : await attempt(spec)) as
+      | WriteOutcome<R>
+      | 'blocked'
+  } finally {
+    setSavesInFlight(savesInFlight - 1)
+  }
 
   if (outcome !== 'blocked' && outcome.ok) {
     logActivity({ kind: 'save', summary: `Saved: ${spec.label}` })

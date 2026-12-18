@@ -88,7 +88,7 @@ export function useSupplementCompletions(
       const itemLabel = items.find((item) => item.key === itemKey)?.label ?? itemKey
       await serverWrite<SupplementCompletion>({
         failure: `Couldn’t ${done ? 'tick' : 'untick'} “${itemLabel}”.`,
-        label: `${done ? 'Tick' : 'Untick'} checklist item “${itemLabel}” for ${localDate}${note ? ` — ${note}` : ''}`,
+        label: `${done ? 'Tick' : 'Untick'} checklist item “${itemLabel}” for ${localDate}`,
         key: `supplement:${headerButtonId}:${localDate}:${itemKey}`,
         apply: () => put(optimistic),
         rollback: () => put(before),

@@ -138,11 +138,10 @@ export function useNoteEntries(buttonKey: NoteButtonKey, active: boolean): UseNo
       }
 
       // Rule 11 — the server side is a real soft delete (recoverable for 30 days, then purged).
-      const removed = entries.find((entry) => entry.id === id)
       setPendingEntryId(id)
       const out = await serverWrite({
         failure: `Couldn’t delete the note on “${noteButtonLabel(buttonKey)}”.`,
-        label: `Delete note on “${noteButtonLabel(buttonKey)}”${removed ? `: ${removed.note}` : ''}`,
+        label: `Delete note on “${noteButtonLabel(buttonKey)}”`,
         key: `note:${id}`,
         run: async () => fromBoolean(await apiDeleteNoteEntry(id)),
         onSuccess: () => setEntries((prev) => prev.filter((e) => e.id !== id)),
@@ -150,7 +149,7 @@ export function useNoteEntries(buttonKey: NoteButtonKey, active: boolean): UseNo
       setPendingEntryId(null)
       return out.ok
     },
-    [buttonKey, entries, pendingEntryId],
+    [buttonKey, pendingEntryId],
   )
 
   return { entries, status, error, submitting, addNote, pendingEntryId, updateNote, deleteNote }

@@ -28,12 +28,13 @@ export function useReflectionCardNotes(card: number, active: boolean) {
 
   useEffect(() => {
     if (!active || !owner) return
-    setNotes(loadCardNotes(owner, card))
     if (!supabaseConfigured) {
+      setNotes(loadCardNotes(owner, card))
       setStatus('ready')
       return
     }
     let cancelled = false
+    setNotes([])
     setStatus('loading')
     void apiListReflectionCardNotes(card).then((server) => {
       if (cancelled) return
@@ -42,7 +43,6 @@ export function useReflectionCardNotes(card: number, active: boolean) {
         return
       }
       setNotes(server)
-      saveCardNotes(owner, card, server)
       setStatus('ready')
     })
     return () => {
@@ -54,7 +54,8 @@ export function useReflectionCardNotes(card: number, active: boolean) {
     (next: ReflectionCardNote[]) => {
       const sorted = sortNotesNewestFirst(next)
       setNotes(sorted)
-      if (owner) saveCardNotes(owner, card, sorted)
+      // Signed in, the server is the only copy; only the no-backend preview keeps notes on the device.
+      if (owner && !supabaseConfigured) saveCardNotes(owner, card, sorted)
     },
     [owner, card],
   )

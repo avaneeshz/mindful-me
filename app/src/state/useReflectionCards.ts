@@ -71,7 +71,8 @@ const current = () => snapshot
 
 function publish(next: Snapshot) {
   snapshot = next
-  if (next.owner) saveCardCustomization(next.owner, { names: next.names, images: next.images, order: next.order, custom: next.custom, hidden: next.hidden, groups: next.groups })
+  // Signed in, the server is the only copy; only the no-backend preview keeps its tiles on the device.
+  if (next.owner && !supabaseConfigured) saveCardCustomization(next.owner, { names: next.names, images: next.images, order: next.order, custom: next.custom, hidden: next.hidden, groups: next.groups })
   listeners.forEach((l) => l())
 }
 
@@ -111,8 +112,12 @@ export function useReflectionCards() {
       publish(EMPTY)
       return
     }
-    publish({ owner, ...loadCardCustomization(owner) })
-    if (!supabaseConfigured) return
+    if (!supabaseConfigured) {
+      publish({ owner, ...loadCardCustomization(owner) })
+      return
+    }
+    // The built-in tiles show until the account's own names, pictures and order arrive.
+    publish({ ...EMPTY, owner })
     let cancelled = false
     void apiListReflectionCardOverrides().then((rows) => {
       if (cancelled || rows === null || snapshot.owner !== owner) return
