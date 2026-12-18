@@ -228,11 +228,13 @@ export function useActivityParameterSelections(activityId: string | null): UseAc
         return { ok: true }
       }
 
-      const ok = await apiResetActivityParameterSelectionToInherited(currentActivityId, type)
-      if (!ok) {
-        setError('Could not reset this list right now.')
-        return { ok: false }
-      }
+      const out = await serverWrite({
+        failure: 'Couldn’t reset this list to the inherited options.',
+        label: 'Reset an activity’s options to inherited',
+        key: `parameterSelection:${currentActivityId}:${type}`,
+        run: async () => fromBoolean(await apiResetActivityParameterSelectionToInherited(currentActivityId, type)),
+      })
+      if (!out.ok) return { ok: false }
       const cancelledRef = { current: false }
       await load(cancelledRef)
       notifyParameterOptionsChanged(currentActivityId, instanceId)

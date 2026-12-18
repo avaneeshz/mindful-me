@@ -45,6 +45,7 @@ import { generateId } from '@/domain/scheduling'
 import { loadCardCustomization, saveCardCustomization, type CardCustomization } from '@/lib/reflectionCardsStore'
 import { supabaseConfigured } from '@/lib/supabaseClient'
 import { useAccountOwner } from '@/state/useAccountOwner'
+import { serverWrite, type WriteOutcome } from '@/state/serverWrite'
 
 /**
  * The signed-in account's own names and pictures for the State Tiles.
@@ -91,8 +92,26 @@ function nameTakenMessage(name: string, exceptCard: number | null): string | nul
   return clash ? `A state tile called “${name.trim()}” already exists in this frame. Choose a different name.` : null
 }
 
-const SAVE_FAILED = 'Couldn’t save right now. Check your connection and try again.'
 export type CardSaveResult = { ok: true } | { ok: false; message: string }
+
+/** The server's answer as a write outcome: a refusal carries the sentence the user sees; anything else "didn't get through". */
+function fromCardResult<R extends { ok: boolean }>(result: R, invalid: string): WriteOutcome<R> {
+  if (result.ok) return { ok: true, result }
+  const { reason, message } = result as { reason?: string; message?: string }
+  if (reason === 'rejected' && message) return { ok: false, reason: message }
+  if (reason === 'invalid') return { ok: false, reason: invalid }
+  if (reason === 'limit') return { ok: false, reason: `You can add up to ${MAX_CUSTOM_CARDS} tiles.` }
+  return { ok: false }
+}
+
+/** Puts back one part of the tiles as it was, unless the account changed meanwhile. */
+function restore(owner: string | null, part: Partial<Snapshot>) {
+  if (snapshot.owner === owner) publish({ ...snapshot, ...part })
+}
+
+const LAYOUT_KEY = 'stateTile:layout'
+const asCardResult = (out: { ok: boolean; message?: string }): CardSaveResult =>
+  out.ok ? { ok: true } : { ok: false, message: out.message ?? '' }
 
 export function useReflectionCards() {
   const owner = useAccountOwner()
@@ -161,13 +180,20 @@ export function useReflectionCards() {
     const taken = nameTakenMessage(name, card)
     if (taken) return { ok: false, message: taken }
     const names = withCardName(before.names, card, name, defaultTitle(card))
-    publish({ ...before, names })
-    if (!supabaseConfigured) return { ok: true }
-    const result = await apiSetReflectionCardName(card, names[card] ?? null)
-    if (result.ok) return result
-    if (snapshot.owner === before.owner) publish({ ...snapshot, names: before.names })
-    if (result.reason === 'rejected') return { ok: false, message: result.message }
-    return { ok: false, message: result.reason === 'invalid' ? 'That name can’t be saved.' : SAVE_FAILED }
+    if (!supabaseConfigured) {
+      publish({ ...before, names })
+      return { ok: true }
+    }
+    const label = resolveCardName(before.names, card, defaultTitle(card))
+    const out = await serverWrite({
+      failure: `Couldn’t rename the state tile “${label}”.`,
+      label: `Rename state tile “${label}”`,
+      key: `stateTile:${card}`,
+      apply: () => publish({ ...snapshot, names: { ...snapshot.names, ...names } }),
+      rollback: () => restore(before.owner, { names: before.names }),
+      run: async () => fromCardResult(await apiSetReflectionCardName(card, names[card] ?? null), 'That name can’t be saved.'),
+    })
+    return asCardResult(out)
   }, [])
 
   /** `imageData` null restores the built-in picture. */
@@ -176,12 +202,21 @@ export function useReflectionCards() {
     const images = { ...before.images }
     if (imageData === null) delete images[card]
     else images[card] = imageData
-    publish({ ...before, images })
-    if (!supabaseConfigured) return { ok: true }
-    const result = await apiSetReflectionCardImage(card, imageData)
-    if (result.ok) return result
-    if (snapshot.owner === before.owner) publish({ ...snapshot, images: before.images })
-    return { ok: false, message: result.reason === 'invalid' ? 'This picture can’t be saved. Try a different one.' : SAVE_FAILED }
+    if (!supabaseConfigured) {
+      publish({ ...before, images })
+      return { ok: true }
+    }
+    const label = resolveCardName(before.names, card, defaultTitle(card))
+    const out = await serverWrite({
+      failure: `Couldn’t change the picture on “${label}”.`,
+      label: `Change the picture on state tile “${label}”`,
+      key: `stateTile:${card}`,
+      apply: () => publish({ ...snapshot, images }),
+      rollback: () => restore(before.owner, { images: before.images }),
+      run: async () =>
+        fromCardResult(await apiSetReflectionCardImage(card, imageData), 'This picture can’t be saved. Try a different one.'),
+    })
+    return asCardResult(out)
   }, [])
 
   /**
@@ -192,12 +227,19 @@ export function useReflectionCards() {
     const before = snapshot
     if (isCardGroupsEqual(next, before.groups)) return { ok: true }
     const groups = normalizeCardGroups(next, flattenCardGroups(next), before.custom)
-    publish({ ...before, groups, order: flattenCardGroups(groups) })
-    if (!supabaseConfigured) return { ok: true }
-    const result = await apiSetReflectionCardLayout(groups)
-    if (result.ok) return result
-    if (snapshot.owner === before.owner) publish({ ...snapshot, groups: before.groups, order: before.order })
-    return { ok: false, message: result.reason === 'invalid' ? 'That arrangement can’t be saved.' : SAVE_FAILED }
+    if (!supabaseConfigured) {
+      publish({ ...before, groups, order: flattenCardGroups(groups) })
+      return { ok: true }
+    }
+    const out = await serverWrite({
+      failure: 'Couldn’t save the arrangement of your state tiles.',
+      label: 'Arrange state tiles and categories',
+      key: LAYOUT_KEY,
+      apply: () => publish({ ...snapshot, groups, order: flattenCardGroups(groups) }),
+      rollback: () => restore(before.owner, { groups: before.groups, order: before.order }),
+      run: async () => fromCardResult(await apiSetReflectionCardLayout(groups), 'That arrangement can’t be saved.'),
+    })
+    return asCardResult(out)
   }, [])
 
   /** A drag (or the tap equivalent): which category each shown tile is now in, and their order. */
@@ -256,19 +298,16 @@ export function useReflectionCards() {
     if (before.custom.length >= MAX_CUSTOM_CARDS) return { ok: false, message: `You can add up to ${MAX_CUSTOM_CARDS} tiles.` }
     let card: number
     if (supabaseConfigured) {
-      const result = await apiCreateReflectionCustomCard(trimmed, imageData)
-      if (!result.ok) {
-        const message =
-          result.reason === 'rejected'
-            ? result.message
-            : result.reason === 'invalid'
-            ? 'That name or picture can’t be saved.'
-            : result.reason === 'limit'
-              ? `You can add up to ${MAX_CUSTOM_CARDS} tiles.`
-              : SAVE_FAILED
-        return { ok: false, message }
-      }
-      card = result.card
+      // Waits for the server: it allocates the tile's number.
+      const out = await serverWrite({
+        failure: `Couldn’t add the state tile “${trimmed}”.`,
+        label: `Add state tile “${trimmed}”`,
+        run: async () => fromCardResult(await apiCreateReflectionCustomCard(trimmed, imageData), 'That name or picture can’t be saved.'),
+      })
+      if (!out.ok) return { ok: false, message: out.message }
+      const created = out.result
+      if (!created.ok) return { ok: false, message: '' }
+      card = created.card
     } else {
       card = nextCustomCardNumber(before.custom)
     }
@@ -285,9 +324,17 @@ export function useReflectionCards() {
       order: flattenCardGroups(groups),
     })
     // The server files a new tile with the others; one that went into a particular category is saved there next.
+    // If that fails the tile stays, but in the first category, and the notice says so.
     if (supabaseConfigured && groupId && groupId !== latest.groups[0]?.id) {
-      const saved = await apiSetReflectionCardLayout(groups)
-      if (!saved.ok) return { ok: true, card }
+      // Where the server filed it: the first category.
+      const filed = addCardToGroup(latest.groups, card)
+      await serverWrite({
+        failure: `“${trimmed}” was added, but couldn’t be moved into its category.`,
+        label: `Place state tile “${trimmed}” in its category`,
+        key: LAYOUT_KEY,
+        rollback: () => restore(latest.owner, { groups: filed, order: flattenCardGroups(filed) }),
+        run: async () => fromCardResult(await apiSetReflectionCardLayout(groups), 'That arrangement can’t be saved.'),
+      })
     }
     return { ok: true, card }
   }, [])
@@ -297,12 +344,20 @@ export function useReflectionCards() {
     const before = snapshot
     if (before.hidden.includes(card) === hidden) return { ok: true }
     const next = normalizeHiddenCards(hidden ? [...before.hidden, card] : before.hidden.filter((c) => c !== card), before.custom)
-    publish({ ...before, hidden: next })
-    if (!supabaseConfigured) return { ok: true }
-    const result = await apiSetReflectionCardHidden(card, hidden)
-    if (result.ok) return result
-    if (snapshot.owner === before.owner) publish({ ...snapshot, hidden: before.hidden })
-    return { ok: false, message: result.reason === 'invalid' ? 'That tile can’t be changed.' : SAVE_FAILED }
+    if (!supabaseConfigured) {
+      publish({ ...before, hidden: next })
+      return { ok: true }
+    }
+    const label = resolveCardName(before.names, card, defaultTitle(card))
+    const out = await serverWrite({
+      failure: hidden ? `Couldn’t delete the state tile “${label}”.` : `Couldn’t restore the state tile “${label}”.`,
+      label: `${hidden ? 'Hide' : 'Restore'} state tile “${label}”`,
+      key: `stateTile:${card}`,
+      apply: () => publish({ ...snapshot, hidden: next }),
+      rollback: () => restore(before.owner, { hidden: before.hidden }),
+      run: async () => fromCardResult(await apiSetReflectionCardHidden(card, hidden), 'That tile can’t be changed.'),
+    })
+    return asCardResult(out)
   }, [])
   const hideCard = useCallback((card: number) => setHidden(card, true), [setHidden])
   const restoreCard = useCallback((card: number) => setHidden(card, false), [setHidden])

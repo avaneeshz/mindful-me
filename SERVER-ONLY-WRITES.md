@@ -1,6 +1,20 @@
 # Server-only writes — inventory and plan
 
-Status: **proposal, not built yet.** Written 2026-12-18 in answer to: "remove the local-first approach; every change goes straight to the server, and if it fails the user sees a failure message for that operation."
+Status: **built** on `claude/gifted-galileo-si2avs` (2026-12-18). First written as a proposal in answer to: "remove the local-first approach; every change goes straight to the server, and if it fails the user sees a failure message for that operation."
+
+## What was built
+
+- **One helper for every write:** `state/serverWrite.ts`. Each change is sent once. On success it stays. On failure the screen goes back to how it was, and a notice (`state/writeFailures.ts`, drawn by `components/WriteFailureNotices.tsx` in Classic and by the toaster in Lumen) says what didn't save and why, with **Retry**. A server refusal, such as a duplicate name or an overlap, shows the server's reason and has no Retry. Offline gets its own message.
+- **Changes show immediately and roll back on failure.** This differs from the "wait for the server" idea under *Target behaviour* below, because drags and the timeline would feel broken with a 100–300 ms wait. Notes, new state tiles, important days, custom icons and new header buttons still wait for the server. Changes to the same record are sent in order; if one fails, the later ones aren't sent and are undone too.
+- **Nothing is stored on the device when signed in.** Board windows, notes, checklist ticks, display values, header buttons, state tiles, state-tile notes, frame names and day offs are read from the server only. At start, a signed-in device with nothing waiting to send deletes every former copy (`domain/storageRetention.ts`). Device settings and the sign-in stay.
+- **Saving indicator:** the status pill (Classic) and sync status (Lumen) show "Saving…" while changes are in flight, and "All your changes are saved to your account" otherwise.
+- **Every row in the table** goes through `serverWrite`. The exceptions are the Google Health rows (66–68). Those are connection actions that already go straight to the server and show their own error on screen.
+
+### Kept for this release (expand–contract)
+
+- **Final drain.** The old queue (`sync.ts`, `syncQueue*`, `useSyncQueue`) and the outboxes in `useDayOffs` and `useFrameNames` still send changes that older versions left waiting on a device. No new change is ever added to them. "See what's waiting" and Needs attention appear only while such changes exist. Remove this code, with `pendingWrites*`, `NeedsAttention*` and `StorageNotice`, in the next release.
+- **No-backend preview.** With no Supabase configured, the app still keeps its data on the device so UI work needs no `.env`.
+- **Settings → Activity log** is an existing on-device diagnostic. It keeps 3 days of entries such as "Saved: Rename tile …". It holds no note text.
 
 ## How writes work today
 

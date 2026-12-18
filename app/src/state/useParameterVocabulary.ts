@@ -246,12 +246,19 @@ export function useParameterVocabulary(): UseParameterVocabularyResult {
         return { ok: true }
       }
 
-      const result = await apiDeleteParameterOption(id)
-      if (!result.ok) {
-        if (result.reason === 'has_history') return { ok: false, skipped: true }
-        setError('Could not remove this right now. Check your connection and try again.')
-        return { ok: false, skipped: false }
-      }
+      const out = await serverWrite({
+        failure: 'Couldn’t delete this option.',
+        label: 'Delete an option',
+        key: `parameterOption:${id}`,
+        run: async () => {
+          const result = await apiDeleteParameterOption(id)
+          // An option already used in a log is kept (the caller hides it instead): not a failure.
+          if (result.ok || result.reason === 'has_history') return { ok: true as const, result: result.ok ? 'deleted' : 'has_history' }
+          return { ok: false as const }
+        },
+      })
+      if (!out.ok) return { ok: false, skipped: false }
+      if (out.result === 'has_history') return { ok: false, skipped: true }
 
       setByType((prev) => {
         const next = emptyByParameterType<ParameterOptionDto>()
