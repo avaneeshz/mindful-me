@@ -17,7 +17,7 @@ These are the reasons a future native app is realistic. Don't regress them.
 
 - **`domain/` is pure.** No file in `app/src/domain/` imports React, the DOM or storage, and the logic is covered by Vitest tests that would run unchanged in React Native.
 - **Two interfaces already share one data layer.** Classic (`components/`, `routes/`) and Lumen (`lumen/`) read and write through the same `domain/`, `api/` and `state/` modules. A native app would be a third consumer of that layer, not a rewrite.
-- **Local-first with a sync queue** (`state/localPersistence.ts`, `state/sync.ts`, `state/syncQueue.ts`) is the architecture mobile apps need anyway.
+- **Server-only writes through one helper** (`state/serverWrite.ts`, `state/writeFailures.ts`) are plain TypeScript with no browser APIs, so they carry over to a native app unchanged; only the notice UI is rebuilt.
 - **Rules live in Postgres**: every table created in `supabase/migrations/` enables RLS, a DB-level no-overlap constraint and validated RPCs. A second client can't bypass them.
 - **Times are stored as wall-clock time plus an IANA time zone** (product rule 3).
 - **The Health Sync OAuth callback edge function takes `redirectUri` from the client** instead of assuming a web origin, so the server side already accepts mobile deep-link redirects.

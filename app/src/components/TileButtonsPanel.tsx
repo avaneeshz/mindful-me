@@ -21,6 +21,8 @@ import {
 import { newTileNoteKey, setNoteButtonsRegistry, setNoteButtonTypesRegistry } from '@/domain/notes'
 import { useBoard } from '@/state/BoardContext'
 import { useSharedHeaderButtons } from '@/state/HeaderButtonsContext'
+import { InlineAlert } from '@/components/ui/InlineAlert'
+import { useStructureTransfer } from '@/state/useStructureTransfer'
 import { cn } from '@/lib/utils'
 
 /** A State Tile (or page) holds every kind of header button except Quick activity when adding. */
@@ -56,6 +58,8 @@ export function TileButtonsPanel({
     tileBoard,
     ensureTileGroup,
     notice,
+    error: buttonsError,
+    clearError,
     addButton,
     updateButton,
     hideButton,
@@ -65,8 +69,10 @@ export function TileButtonsPanel({
     renameGroup,
     deleteGroup,
     reorderGroups,
+    reload,
     status,
   } = useSharedHeaderButtons()
+  const buttonTransfer = useStructureTransfer(reload)
   const { state, viewedDate, logQuickLog } = useBoard()
   const board = tileBoard(card)
   const rows = useMemo(() => groupHeaderButtons(board.groups, board.visible), [board.groups, board.visible])
@@ -136,6 +142,8 @@ export function TileButtonsPanel({
               ;[ids[from], ids[to]] = [ids[to]!, ids[from]!]
               reorderGroups(ids)
             }}
+            transfer={buttonTransfer}
+            tileCard={card}
             renderButton={(button) =>
               button.category === 'notes' ? (
                 <NoteButtonPill buttonKey={button.key ?? button.id} label={button.label} />
@@ -153,6 +161,7 @@ export function TileButtonsPanel({
             }
           />
 
+          {buttonsError && <InlineAlert message={buttonsError} onDismiss={clearError} />}
           {notice && (
             <p role="status" className="text-caption font-semibold text-ink-dim">
               {notice}

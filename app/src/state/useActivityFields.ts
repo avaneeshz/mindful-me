@@ -1,5 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { apiListActivityFields } from '@/api/activityFields'
+import {
+  apiCreateActivityField,
+  apiCreateActivityFieldOption,
+  apiListActivityFields,
+  apiRenameActivityField,
+  apiRenameActivityFieldOption,
+  apiReorderActivityFieldOptions,
+  apiReorderActivityFields,
+  apiSetActivityFieldHidden,
+  apiSetActivityFieldOptionHidden,
+  type FieldWriteResult,
+} from '@/api/activityFields'
 import {
   isFieldLabelTaken,
   isOptionLabelTaken,
@@ -9,12 +20,11 @@ import {
   type StandardFieldKey,
 } from '@/domain/activityFields'
 import { displayButtonForActivityName } from '@/domain/displayButtons'
-import { reconcileList } from '@/domain/reconcileList'
 import { generateId } from '@/domain/scheduling'
 import type { ActivityRow } from '@/domain/pickerHierarchy'
 import { supabaseConfigured } from '@/lib/supabaseClient'
 import { localOnlyVocabulary } from './parameterOptionsLocalOnly'
-import { getPendingIds, writeThrough } from './pendingWrites'
+import { fromReasoned, serverWrite } from './serverWrite'
 
 export type ActivityFieldsStatus = 'idle' | 'loading' | 'ready' | 'error'
 
@@ -34,6 +44,8 @@ export interface UseActivityFieldsResult {
   renameOption: (fieldId: string, optionId: string, label: string) => FieldEditResult
   setOptionHidden: (fieldId: string, optionId: string, hidden: boolean) => void
   reorderOptions: (fieldId: string, orderedIds: string[]) => void
+  /** Re-reads every field from the server (after a server-side copy created some). */
+  reload: () => Promise<void>
 }
 
 const STANDARD_TITLES: Record<Exclude<StandardFieldKey, 'note_primary' | 'note_secondary'>, string> = {
@@ -99,7 +111,6 @@ function localStandardFields(rows: readonly ActivityRow[]): ActivityField[] {
   return out
 }
 
-const SAVED_LOCALLY = 'Saved on this device — will sync once you’re back online.'
 
 /**
  * Every activity's custom fields: fetched from the server, optimistic local
@@ -139,17 +150,7 @@ export function useActivityFields(activities: readonly ActivityRow[] = []): UseA
         setError('Could not load your fields right now.')
         return
       }
-      // Never let the server's list erase a change it hasn't confirmed yet.
-      const pendingFields = getPendingIds('activityField')
-      const pendingOptions = getPendingIds('activityFieldOption')
-      setFields((prev) => {
-        const localById = new Map(prev.map((f) => [f.id, f]))
-        return reconcileList(prev, server, pendingFields.save, pendingFields.delete, (f) => f.id).map((f) => {
-          const local = localById.get(f.id)
-          if (!local) return f
-          return { ...f, options: reconcileList(local.options, f.options, pendingOptions.save, pendingOptions.delete, (o) => o.id) }
-        })
-      })
+      setFields(server)
       setStatus('ready')
     })()
     return () => {
@@ -182,15 +183,19 @@ export function useActivityFields(activities: readonly ActivityRow[] = []): UseA
     return () => clearTimeout(timer)
   }, [activities, fields, status])
 
+  /**
+   * Shows the change (`apply`), sends it, and undoes it (`rollback`) with an
+   * on-screen notice if the server doesn't confirm. With no backend, only `apply` runs.
+   */
   const send = useCallback(
-    (spec: Parameters<typeof writeThrough>[0], onRejected: () => void): void => {
-      if (!supabaseConfigured) return
-      void writeThrough(spec).then((out) => {
-        if (out.status === 'queued') setError(SAVED_LOCALLY)
-        if (out.status === 'rejected') {
-          onRejected()
-          setError('That title is already in use here.')
-        }
+    (spec: { failure: string; label: string; key: string; apply: () => void; rollback: () => void; run: () => Promise<FieldWriteResult> }): void => {
+      if (!supabaseConfigured) {
+        spec.apply()
+        return
+      }
+      void serverWrite({
+        ...spec,
+        run: async () => fromReasoned(await spec.run(), (reason) => (reason === 'duplicate' ? 'That title is already in use here.' : undefined)),
       })
     },
     [],
@@ -218,11 +223,15 @@ export function useActivityFields(activities: readonly ActivityRow[] = []): UseA
         legacyKey: null,
         options: [],
       }
-      setFields((prev) => [...prev, field])
-      send(
-        { action: 'activityField.create', entity: 'activityField', recordId: id, op: 'save', args: [id, activityId, kind, field.label], label: `Add ${kind === 'text' ? 'note' : 'field'} “${field.label}”` },
-        () => setFields((prev) => prev.filter((f) => f.id !== id)),
-      )
+      const what = kind === 'text' ? 'note' : 'field'
+      send({
+        failure: `Couldn’t add ${what} “${field.label}”.`,
+        label: `Add ${what} “${field.label}”`,
+        key: `activityField:${id}`,
+        apply: () => setFields((prev) => (prev.some((f) => f.id === id) ? prev : [...prev, field])),
+        rollback: () => setFields((prev) => prev.filter((f) => f.id !== id)),
+        run: () => apiCreateActivityField(id, activityId, kind, field.label),
+      })
       return { ok: true, value: field }
     },
     [send],
@@ -238,11 +247,15 @@ export function useActivityFields(activities: readonly ActivityRow[] = []): UseA
         return { ok: false, message: `You already have a note or field called “${label.trim()}” here. Pick a different title.` }
       }
       const previous = current.label
-      patchField(id, (f) => ({ ...f, label: label.trim() }))
-      send(
-        { action: 'activityField.rename', entity: 'activityField', recordId: id, op: 'save', args: [id, label.trim()], label: `Rename “${previous}” to “${label.trim()}”` },
-        () => patchField(id, (f) => ({ ...f, label: previous })),
-      )
+      const next = label.trim()
+      send({
+        failure: `Couldn’t rename “${previous}” to “${next}”.`,
+        label: `Rename “${previous}” to “${next}”`,
+        key: `activityField:${id}`,
+        apply: () => patchField(id, (f) => ({ ...f, label: next })),
+        rollback: () => patchField(id, (f) => ({ ...f, label: previous })),
+        run: () => apiRenameActivityField(id, next),
+      })
       return { ok: true }
     },
     [send],
@@ -250,11 +263,15 @@ export function useActivityFields(activities: readonly ActivityRow[] = []): UseA
 
   const setFieldHidden = useCallback(
     (id: string, hidden: boolean): void => {
-      patchField(id, (f) => ({ ...f, hidden }))
-      send(
-        { action: 'activityField.setHidden', entity: 'activityField', recordId: id, op: 'save', args: [id, hidden], label: `${hidden ? 'Hide' : 'Restore'} a field`, coalesce: true },
-        () => patchField(id, (f) => ({ ...f, hidden: !hidden })),
-      )
+      const name = fieldsRef.current.find((f) => f.id === id)?.label ?? 'this field'
+      send({
+        failure: `Couldn’t ${hidden ? 'hide' : 'restore'} “${name}”.`,
+        label: `${hidden ? 'Hide' : 'Restore'} field “${name}”`,
+        key: `activityField:${id}`,
+        apply: () => patchField(id, (f) => ({ ...f, hidden })),
+        rollback: () => patchField(id, (f) => ({ ...f, hidden: !hidden })),
+        run: () => apiSetActivityFieldHidden(id, hidden),
+      })
     },
     [send],
   )
@@ -262,11 +279,15 @@ export function useActivityFields(activities: readonly ActivityRow[] = []): UseA
   const reorderFields = useCallback(
     (activityId: string, orderedIds: string[]): void => {
       const index = new Map(orderedIds.map((id, i) => [id, i]))
-      setFields((prev) => prev.map((f) => (f.activityId === activityId && index.has(f.id) ? { ...f, sortOrder: index.get(f.id)! } : f)))
-      send(
-        { action: 'activityField.reorder', entity: 'activityField', recordId: `order:${activityId}`, op: 'save', args: [activityId, orderedIds], label: 'Reorder fields', coalesce: true },
-        () => undefined,
-      )
+      const before = new Map(fieldsRef.current.map((f) => [f.id, f.sortOrder]))
+      send({
+        failure: 'Couldn’t save the new field order.',
+        label: 'Reorder fields',
+        key: `activityField:order:${activityId}`,
+        apply: () => setFields((prev) => prev.map((f) => (f.activityId === activityId && index.has(f.id) ? { ...f, sortOrder: index.get(f.id)! } : f))),
+        rollback: () => setFields((prev) => prev.map((f) => (before.has(f.id) ? { ...f, sortOrder: before.get(f.id)! } : f))),
+        run: () => apiReorderActivityFields(activityId, orderedIds),
+      })
     },
     [send],
   )
@@ -283,11 +304,14 @@ export function useActivityFields(activities: readonly ActivityRow[] = []): UseA
       if (isOptionLabelTaken(field, label)) return { ok: false, message: `“${label.trim()}” is already an option here.` }
       const id = generateId()
       const option = { id, label: label.trim(), sortOrder: field.options.reduce((max, o) => Math.max(max, o.sortOrder), -1) + 1, hidden: false }
-      patchOptions(fieldId, (opts) => [...opts, option])
-      send(
-        { action: 'activityFieldOption.create', entity: 'activityFieldOption', recordId: id, op: 'save', args: [id, fieldId, option.label], label: `Add option “${option.label}”` },
-        () => patchOptions(fieldId, (opts) => opts.filter((o) => o.id !== id)),
-      )
+      send({
+        failure: `Couldn’t add option “${option.label}”.`,
+        label: `Add option “${option.label}”`,
+        key: `activityFieldOption:${id}`,
+        apply: () => patchOptions(fieldId, (opts) => (opts.some((o) => o.id === id) ? opts : [...opts, option])),
+        rollback: () => patchOptions(fieldId, (opts) => opts.filter((o) => o.id !== id)),
+        run: () => apiCreateActivityFieldOption(id, fieldId, option.label),
+      })
       return { ok: true }
     },
     [send],
@@ -302,11 +326,15 @@ export function useActivityFields(activities: readonly ActivityRow[] = []): UseA
       if (problem) return { ok: false, message: problem }
       if (isOptionLabelTaken(field, label, optionId)) return { ok: false, message: `“${label.trim()}” is already an option here.` }
       const previous = current.label
-      patchOptions(fieldId, (opts) => opts.map((o) => (o.id === optionId ? { ...o, label: label.trim() } : o)))
-      send(
-        { action: 'activityFieldOption.rename', entity: 'activityFieldOption', recordId: optionId, op: 'save', args: [optionId, label.trim()], label: `Rename option “${previous}”` },
-        () => patchOptions(fieldId, (opts) => opts.map((o) => (o.id === optionId ? { ...o, label: previous } : o))),
-      )
+      const next = label.trim()
+      send({
+        failure: `Couldn’t rename option “${previous}” to “${next}”.`,
+        label: `Rename option “${previous}”`,
+        key: `activityFieldOption:${optionId}`,
+        apply: () => patchOptions(fieldId, (opts) => opts.map((o) => (o.id === optionId ? { ...o, label: next } : o))),
+        rollback: () => patchOptions(fieldId, (opts) => opts.map((o) => (o.id === optionId ? { ...o, label: previous } : o))),
+        run: () => apiRenameActivityFieldOption(optionId, next),
+      })
       return { ok: true }
     },
     [send],
@@ -314,11 +342,15 @@ export function useActivityFields(activities: readonly ActivityRow[] = []): UseA
 
   const setOptionHidden = useCallback(
     (fieldId: string, optionId: string, hidden: boolean): void => {
-      patchOptions(fieldId, (opts) => opts.map((o) => (o.id === optionId ? { ...o, hidden } : o)))
-      send(
-        { action: 'activityFieldOption.setHidden', entity: 'activityFieldOption', recordId: optionId, op: 'save', args: [optionId, hidden], label: `${hidden ? 'Hide' : 'Restore'} an option`, coalesce: true },
-        () => patchOptions(fieldId, (opts) => opts.map((o) => (o.id === optionId ? { ...o, hidden: !hidden } : o))),
-      )
+      const name = fieldsRef.current.find((f) => f.id === fieldId)?.options.find((o) => o.id === optionId)?.label ?? 'this option'
+      send({
+        failure: `Couldn’t ${hidden ? 'hide' : 'restore'} option “${name}”.`,
+        label: `${hidden ? 'Hide' : 'Restore'} option “${name}”`,
+        key: `activityFieldOption:${optionId}`,
+        apply: () => patchOptions(fieldId, (opts) => opts.map((o) => (o.id === optionId ? { ...o, hidden } : o))),
+        rollback: () => patchOptions(fieldId, (opts) => opts.map((o) => (o.id === optionId ? { ...o, hidden: !hidden } : o))),
+        run: () => apiSetActivityFieldOptionHidden(optionId, hidden),
+      })
     },
     [send],
   )
@@ -326,14 +358,24 @@ export function useActivityFields(activities: readonly ActivityRow[] = []): UseA
   const reorderOptions = useCallback(
     (fieldId: string, orderedIds: string[]): void => {
       const index = new Map(orderedIds.map((id, i) => [id, i]))
-      patchOptions(fieldId, (opts) => opts.map((o) => (index.has(o.id) ? { ...o, sortOrder: index.get(o.id)! } : o)))
-      send(
-        { action: 'activityFieldOption.reorder', entity: 'activityFieldOption', recordId: `order:${fieldId}`, op: 'save', args: [fieldId, orderedIds], label: 'Reorder options', coalesce: true },
-        () => undefined,
-      )
+      const before = new Map((fieldsRef.current.find((f) => f.id === fieldId)?.options ?? []).map((o) => [o.id, o.sortOrder]))
+      send({
+        failure: 'Couldn’t save the new option order.',
+        label: 'Reorder options',
+        key: `activityFieldOption:order:${fieldId}`,
+        apply: () => patchOptions(fieldId, (opts) => opts.map((o) => (index.has(o.id) ? { ...o, sortOrder: index.get(o.id)! } : o))),
+        rollback: () => patchOptions(fieldId, (opts) => opts.map((o) => (before.has(o.id) ? { ...o, sortOrder: before.get(o.id)! } : o))),
+        run: () => apiReorderActivityFieldOptions(fieldId, orderedIds),
+      })
     },
     [send],
   )
 
-  return { fields, status, error, addField, renameField, setFieldHidden, reorderFields, addOption, renameOption, setOptionHidden, reorderOptions }
+  const reload = useCallback(async (): Promise<void> => {
+    const server = await apiListActivityFields()
+    if (!server) return
+    setFields(server)
+  }, [])
+
+  return { fields, status, error, reload, addField, renameField, setFieldHidden, reorderFields, addOption, renameOption, setOptionHidden, reorderOptions }
 }

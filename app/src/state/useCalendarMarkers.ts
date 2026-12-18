@@ -16,6 +16,7 @@ import {
 } from '@/domain/importantDays'
 import { generateId } from '@/domain/scheduling'
 import { supabaseConfigured } from '@/lib/supabaseClient'
+import { fromBoolean, serverWrite } from '@/state/serverWrite'
 
 /** Holidays per year, kept for the session — they rarely change and the picker opens often. */
 const holidayCache = new Map<number, Holiday[]>()
@@ -37,7 +38,6 @@ export interface UseCalendarMarkersResult {
   removeImportantDay: (id: string) => Promise<WriteResult>
 }
 
-const OFFLINE = 'Couldn’t save right now. Check your connection and try again.'
 
 /**
  * Everything the date picker paints inside its cells: Indian holidays for
@@ -105,25 +105,40 @@ export function useCalendarMarkers(years: readonly number[]): UseCalendarMarkers
     const problem = validateImportantDay(input)
     if (problem) return { ok: false, message: IMPORTANT_DAY_PROBLEM_TEXT[problem] }
     const day = { ...input, name: input.name.trim(), id: generateId() }
-    if (!(await apiCreateImportantDay(day))) return { ok: false, message: OFFLINE }
-    setImportantDays((prev) => [...prev, day])
-    return { ok: true }
+    const out = await serverWrite({
+      failure: `Couldn’t add the important day “${day.name}”.`,
+      label: `Add important day “${day.name}”`,
+      run: async () => fromBoolean(await apiCreateImportantDay(day)),
+      onSuccess: () => setImportantDays((prev) => [...prev, day]),
+    })
+    return out.ok ? { ok: true } : { ok: false, message: out.message }
   }, [])
 
   const updateImportantDay = useCallback(async (day: ImportantDay): Promise<WriteResult> => {
     const problem = validateImportantDay(day)
     if (problem) return { ok: false, message: IMPORTANT_DAY_PROBLEM_TEXT[problem] }
     const next = { ...day, name: day.name.trim() }
-    if (!(await apiUpdateImportantDay(next))) return { ok: false, message: OFFLINE }
-    setImportantDays((prev) => prev.map((d) => (d.id === next.id ? next : d)))
-    return { ok: true }
+    const out = await serverWrite({
+      failure: `Couldn’t save your changes to “${next.name}”.`,
+      label: `Edit important day “${next.name}”`,
+      key: `importantDay:${next.id}`,
+      run: async () => fromBoolean(await apiUpdateImportantDay(next)),
+      onSuccess: () => setImportantDays((prev) => prev.map((d) => (d.id === next.id ? next : d))),
+    })
+    return out.ok ? { ok: true } : { ok: false, message: out.message }
   }, [])
 
   const removeImportantDay = useCallback(async (id: string): Promise<WriteResult> => {
-    if (!(await apiDeleteImportantDay(id))) return { ok: false, message: OFFLINE }
-    setImportantDays((prev) => prev.filter((d) => d.id !== id))
-    return { ok: true }
-  }, [])
+    const name = importantDays.find((d) => d.id === id)?.name ?? 'this important day'
+    const out = await serverWrite({
+      failure: `Couldn’t delete “${name}”.`,
+      label: `Delete important day “${name}”`,
+      key: `importantDay:${id}`,
+      run: async () => fromBoolean(await apiDeleteImportantDay(id)),
+      onSuccess: () => setImportantDays((prev) => prev.filter((d) => d.id !== id)),
+    })
+    return out.ok ? { ok: true } : { ok: false, message: out.message }
+  }, [importantDays])
 
   return {
     markers,

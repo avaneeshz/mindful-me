@@ -172,15 +172,21 @@ function renderDisplayValues(cursor: Cursor, data: DayExportData): void {
   }
 }
 
-/** Builds the finished document. Exported separately from `downloadDayExportPdf` so it stays testable without a real browser download. */
-export function renderDayExportPdf(data: DayExportData): jsPDF {
-  const doc = new jsPDF({ unit: 'pt', format: 'a4' })
-  const cursor: Cursor = { doc, y: MARGIN }
+/** One frame's page(s) in a combined PDF. */
+export interface FrameDayExport {
+  frame: number
+  /** The frame's display name (the user's own or "Frame 2"). */
+  frameName: string
+  data: DayExportData
+}
 
+/** Lays one day (or one frame's day) out from the top of a fresh page. `kicker` is the small line above the date. */
+function renderDay(cursor: Cursor, data: DayExportData, kicker: string): void {
+  const { doc } = cursor
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(9)
   doc.setTextColor(INK_DIM)
-  doc.text('mindful-me', MARGIN, cursor.y)
+  doc.text(kicker, MARGIN, cursor.y)
   cursor.y += 22
 
   doc.setFont('helvetica', 'bold')
@@ -193,7 +199,7 @@ export function renderDayExportPdf(data: DayExportData): jsPDF {
 
   if (data.isEmpty) {
     bodyLine(cursor, 'Nothing was logged for this day.', { color: INK_DIM, size: 12 })
-    return doc
+    return
   }
 
   renderActivities(cursor, data)
@@ -203,7 +209,29 @@ export function renderDayExportPdf(data: DayExportData): jsPDF {
   cursor.y += 6
   ruleLine(cursor)
   renderDisplayValues(cursor, data)
+}
 
+/** Builds the finished document. Exported separately from `downloadDayExportPdf` so it stays testable without a real browser download. */
+export function renderDayExportPdf(data: DayExportData): jsPDF {
+  const doc = new jsPDF({ unit: 'pt', format: 'a4' })
+  renderDay({ doc, y: MARGIN }, data, 'mindful-me')
+  return doc
+}
+
+/**
+ * One PDF holding several frames: each frame starts on its own page, in the order given, and runs
+ * onto further pages as needed. Always white.
+ */
+export function renderFramesExportPdf(frames: readonly FrameDayExport[]): jsPDF {
+  const doc = new jsPDF({ unit: 'pt', format: 'a4' })
+  const cursor: Cursor = { doc, y: MARGIN }
+  frames.forEach((entry, index) => {
+    if (index > 0) {
+      doc.addPage()
+      cursor.y = MARGIN
+    }
+    renderDay(cursor, entry.data, `mindful-me  ·  ${entry.frameName}`)
+  })
   return doc
 }
 
@@ -211,4 +239,9 @@ export function renderDayExportPdf(data: DayExportData): jsPDF {
 export function downloadDayExportPdf(data: DayExportData): void {
   const doc = renderDayExportPdf(data)
   doc.save(`mindful-me-${data.isoDate}.pdf`)
+}
+
+/** Renders the chosen frames into one PDF and downloads it under `fileName`. */
+export function downloadFramesExportPdf(frames: readonly FrameDayExport[], fileName: string): void {
+  renderFramesExportPdf(frames).save(fileName)
 }

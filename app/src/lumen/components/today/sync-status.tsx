@@ -2,6 +2,7 @@ import { CircleAlert, CloudUpload, RotateCw } from 'lucide-react'
 import { retryPendingWritesNow } from '@/state/pendingWrites'
 import { describeSyncIndicator } from '@/state/syncQueue'
 import { usePendingWrites } from '@/state/usePendingWrites'
+import { useSavesInFlight } from '@/state/useWriteFailures'
 import { Button } from '@/lumen/components/ui/button'
 import { Popover } from '@/lumen/components/ui/primitives'
 import { useStore } from '@/lumen/lib/store'
@@ -16,7 +17,13 @@ import { cn } from '@/lumen/lib/utils'
 export function SyncStatus({ compact = false }: { compact?: boolean }) {
   const { data, openSettings } = useStore()
   const pendingWrites = usePendingWrites()
-  const state = describeSyncIndicator([...data.syncQueue, ...pendingWrites])
+  const saving = useSavesInFlight()
+  // Changes on their way now, plus any an older version left waiting on this device.
+  const state = describeSyncIndicator([
+    ...data.syncQueue,
+    ...pendingWrites,
+    ...Array.from({ length: saving }, () => ({ status: 'pending' as const })),
+  ])
   if (state.kind === 'synced') return null
 
   const failed = state.kind === 'failed'

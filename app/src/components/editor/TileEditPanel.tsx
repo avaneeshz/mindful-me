@@ -7,6 +7,9 @@ import { ActivityCardGrid } from '@/components/editor/ActivityCardGrid'
 import { HiddenInSettingsLink } from '@/components/settings/HiddenItemsPanel'
 import { TileForm } from '@/components/editor/TileForm'
 import { ColorPicker } from '@/components/ui/ColorPicker'
+import { TileChooser } from '@/components/editor/ActivityTransferUI'
+import { Button } from '@/components/ui/button'
+import { useActivityTransfer } from '@/state/useActivityTransfer'
 import { effectiveActivityColor } from '@/domain/colors'
 import { childrenOf, isTopLevelNameTaken } from '@/domain/pickerHierarchy'
 import { colorTintStyle } from '@/components/ui/colorStyles'
@@ -35,6 +38,8 @@ export function TileEditPanel({
 }) {
   const [openActivityId, setOpenActivityId] = useState<string | null>(null)
   const [renaming, setRenaming] = useState(false)
+  const [choosingBack, setChoosingBack] = useState(false)
+  const transfer = useActivityTransfer()
   const rows = activities.activities
   const openActivity = openActivityId ? rows.find((a) => a.id === openActivityId) ?? null : null
 
@@ -99,6 +104,40 @@ export function TileEditPanel({
         </div>
       )}
 
+      {tile.direct && (
+        <section aria-label="Main tile" className="flex flex-col gap-sm">
+          <p className="text-note text-ink-dim">
+            This is a main tile: it opens its one activity’s form straight away.
+          </p>
+          {choosingBack ? (
+            <TileChooser
+              mode="move"
+              count={1}
+              title="Move it back into a tile…"
+              tiles={transfer.tiles}
+              currentTileId={tile.id}
+              busy={transfer.busy}
+              onChoose={(target) => {
+                void transfer.unmakeMainTile(tile.id, target).then(() => {
+                  setChoosingBack(false)
+                  onClose()
+                })
+              }}
+              onCancel={() => setChoosingBack(false)}
+            />
+          ) : (
+            <Button type="button" variant="outline" disabled={!transfer.enabled} onClick={() => setChoosingBack(true)}>
+              Remove from main row…
+            </Button>
+          )}
+          {transfer.message && (
+            <p role="status" className="text-caption text-ink">
+              {transfer.message}
+            </p>
+          )}
+        </section>
+      )}
+
       <section aria-label="Activities" className="flex flex-col gap-sm">
         <h4 className="text-caption font-bold uppercase tracking-tag text-ink-dim">Activities</h4>
         <ActivityCardGrid
@@ -109,14 +148,16 @@ export function TileEditPanel({
           onReorder={activities.reorder}
           onHide={activities.hideActivity}
         />
-        <AddNameRow
-          label="New activity name"
-          placeholder="New activity"
-          validate={(name) =>
-            isTopLevelNameTaken(rows, name) ? `You already have a top-level activity named “${name}”. Pick a different name.` : null
-          }
-          onAdd={(name) => activities.addActivity({ name, tileId: tile.id })}
-        />
+        {!tile.direct && (
+          <AddNameRow
+            label="New activity name"
+            placeholder="New activity"
+            validate={(name) =>
+              isTopLevelNameTaken(rows, name) ? `You already have a top-level activity named “${name}”. Pick a different name.` : null
+            }
+            onAdd={(name) => activities.addActivity({ name, tileId: tile.id })}
+          />
+        )}
         <HiddenInSettingsLink count={hidden.length} noun="activity" />
       </section>
     </>

@@ -1,18 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  apiCopyActivity,
   apiDeleteActivity,
   apiListActivities,
+  apiMoveActivity,
   apiProvisionDefaultActivities,
-  type CreateActivityResult,
-  type UpdateActivityResult,
+  apiCreateActivity,
+  apiReorderActivities,
+  apiSetActivityColor,
+  apiSetActivityHidden,
+  apiSetActivityNoteLabels,
+  apiUpdateActivity,
 } from '@/api/activityHierarchy'
 import { ACTIVITY_CARDS, CATEGORY_ORDER } from '@/data/activities'
-import { reconcileList } from '@/domain/reconcileList'
 import { generateId } from '@/domain/scheduling'
 import { collectSubtreeIds, type ActivityRow } from '@/domain/pickerHierarchy'
 import { supabaseConfigured } from '@/lib/supabaseClient'
-import { overlayActivities } from './pendingOverlay'
-import { getPendingIds, getPendingWritesSnapshot, writeThrough } from './pendingWrites'
+import { fromBoolean, fromReasoned, serverWrite, type WriteOutcome } from './serverWrite'
+
+/** The sentence for a server refusal of a clashing activity name. */
+const duplicateName = (name: string) => (reason: string): string | undefined =>
+  reason === 'duplicate_name' ? `“${name}” is already the name of one of your other activities. Try a different name.` : undefined
 
 export type ActivityHierarchyStatus = 'idle' | 'loading' | 'ready' | 'error'
 
@@ -32,7 +40,25 @@ export interface UseActivityHierarchyResult {
   unhideActivity: (id: string) => void
   reorder: (orderedIds: string[]) => void
   deleteActivity: (id: string) => Promise<{ ok: true } | { ok: false; reason: 'has_history' | 'unreachable' }>
+  /**
+   * Copies activities (forms only — never their logged history) into `tileId` of the frame on
+   * screen. The sources may belong to any frame. Needs a connection: the server builds the copy
+   * and its " (n)" name. Resolves with how many were copied.
+   */
+  copyActivities: (sourceIds: readonly string[], tileId: string) => Promise<BulkResult>
+  /** Moves top-level activities (and their logged history) to another tile of this frame. */
+  moveActivities: (ids: readonly string[], tileId: string) => Promise<BulkResult>
+  /** Re-reads the list from the server (after a server-side copy). */
+  reload: () => Promise<void>
 }
+
+/** Outcome of copying or moving several activities: how many landed, and a message when not all did. */
+export interface BulkResult {
+  done: number
+  error: string | null
+}
+
+const OFFLINE_MESSAGE = 'Copying and moving need a connection — try again once you’re online.'
 
 /** Read-only preview from the legacy static catalog, same rationale as `useTiles`'s `localOnlyDefaults` — usable with zero backend (rule 6), but mutations don't persist anywhere without a real `activities` row. Reuses `ACTIVITY_CARDS`' own `sub`/`third` shape, generating stable synthetic ids by path rather than real uuids (never sent anywhere). */
 function localOnlyDefaults(): ActivityRow[] {
@@ -136,12 +162,7 @@ export function useActivityHierarchy(): UseActivityHierarchyResult {
         setError('Could not load your activities right now.')
         return
       }
-      // Never let the server's list erase a change it hasn't confirmed yet.
-      const pending = getPendingIds('activity')
-      const unconfirmed = getPendingWritesSnapshot()
-      setActivities((prev) =>
-        reconcileList(prev, overlayActivities(server, unconfirmed), pending.save, pending.delete, (a) => a.id),
-      )
+      setActivities(server)
       setStatus('ready')
     }
 
@@ -169,10 +190,13 @@ export function useActivityHierarchy(): UseActivityHierarchyResult {
     })
   }, [])
 
+  const activitiesRef = useRef(activities)
+  activitiesRef.current = activities
+
   const addActivity = useCallback(
     (input: { name: string; tileId?: string | null; parentId?: string | null }): ActivityRow => {
       const id = generateId()
-      const siblings = activities.filter(
+      const siblings = activitiesRef.current.filter(
         (a) => a.tileId === (input.tileId ?? null) && a.parentId === (input.parentId ?? null),
       )
       const maxSortOrder = siblings.reduce((max, a) => Math.max(max, a.sortOrder), -1)
@@ -190,136 +214,123 @@ export function useActivityHierarchy(): UseActivityHierarchyResult {
         disappearMode: 'manual',
         disappearLimit: null,
       }
-      setActivities((prev) => [...prev, created])
-      if (supabaseConfigured) {
-        void writeThrough<CreateActivityResult>({
-          action: 'activity.create',
-          entity: 'activity',
-          recordId: id,
-          op: 'save',
-          args: [{ id, name: input.name, tileId: input.tileId, parentId: input.parentId }],
-          label: `Add activity “${input.name}”`,
-        }).then((out) => {
-          if (out.status === 'ok') return
-          if (out.status === 'rejected') {
-            // A PERMANENT rejection, not a transient one — a retry of the same
-            // name can never succeed, so roll the optimistic insert back (and
-            // any sub-activity already added under it) instead of leaving a
-            // phantom behind. The attempt is already out of the retry ledger.
-            removeSubtreeLocally(id)
-            setError(`"${input.name}" is already the name of one of your other activities — try a different name.`)
-            return
-          }
-          setError('Saved on this device — will sync once you’re back online.')
-        })
+      if (!supabaseConfigured) {
+        setActivities((prev) => [...prev, created])
+        return created
       }
+      void serverWrite({
+        failure: `Couldn’t add activity “${input.name}”.`,
+        label: `Add activity “${input.name}”`,
+        key: `activity:${id}`,
+        apply: () => setActivities((prev) => (prev.some((a) => a.id === id) ? prev : [...prev, created])),
+        // Also drops any sub-activity already added under it before the answer came back.
+        rollback: () => removeSubtreeLocally(id),
+        run: async () =>
+          fromReasoned(await apiCreateActivity({ id, name: input.name, tileId: input.tileId, parentId: input.parentId }), duplicateName(input.name)),
+      })
       return created
     },
-    [activities, removeSubtreeLocally],
+    [removeSubtreeLocally],
   )
 
-  const renameActivity = useCallback((id: string, name: string): void => {
-    // Captured so a permanent `duplicate_name` rejection (see `addActivity`'s
-    // own comment on why that case is handled differently) can revert this
-    // rename instead of leaving the local copy showing a name the server
-    // never actually accepted.
-    let previousName: string | undefined
-    setActivities((prev) =>
-      prev.map((a) => {
-        if (a.id !== id) return a
-        previousName = a.name
-        return { ...a, name }
-      }),
-    )
-    if (supabaseConfigured) {
-      void writeThrough<UpdateActivityResult>({
-        action: 'activity.update',
-        entity: 'activity',
-        recordId: id,
-        op: 'save',
-        args: [id, name],
-        label: `Rename activity to “${name}”`,
-      }).then((out) => {
-        if (out.status === 'ok') return
-        if (out.status === 'rejected') {
-          // A stale in-flight rejection must never clobber a NEWER rename the
-          // user already made — only revert if the row's name is still exactly
-          // what THIS attempt set it to.
-          if (previousName !== undefined) {
-            setActivities((prev) =>
-              prev.map((a) => (a.id === id && a.name === name ? { ...a, name: previousName! } : a)),
-            )
-          }
-          setError(`"${name}" is already the name of one of your other activities — try a different name.`)
-          return
-        }
-        setError('Saved on this device — will sync once you’re back online.')
+  /** Changes one activity's fields on screen, sends them, and restores its previous fields if the server doesn't confirm. */
+  const patchActivity = useCallback(
+    (id: string, patch: Partial<ActivityRow>, words: { failure: string; label: string }, run: () => Promise<WriteOutcome<unknown>>): void => {
+      if (!supabaseConfigured) {
+        setActivities((prev) => prev.map((a) => (a.id === id ? { ...a, ...patch } : a)))
+        return
+      }
+      const before = activitiesRef.current.find((a) => a.id === id)
+      const previous: Partial<ActivityRow> = before
+        ? Object.fromEntries(Object.keys(patch).map((k) => [k, before[k as keyof ActivityRow]]))
+        : {}
+      void serverWrite({
+        ...words,
+        key: `activity:${id}`,
+        apply: () => setActivities((prev) => prev.map((a) => (a.id === id ? { ...a, ...patch } : a))),
+        rollback: () => setActivities((prev) => prev.map((a) => (a.id === id ? { ...a, ...previous } : a))),
+        run,
       })
-    }
-  }, [])
+    },
+    [],
+  )
 
-  const setActivityColor = useCallback((id: string, color: string | null): void => {
-    setActivities((prev) => prev.map((a) => (a.id === id ? { ...a, color } : a)))
-    if (supabaseConfigured) {
-      void writeThrough({ action: 'activity.setColor', entity: 'activity', recordId: id, op: 'save', args: [id, color], label: `Set activity colour${color ? ` ${color}` : ' to default'}`, coalesce: true }).then(
-        (out) => {
-          if (out.status !== 'ok') setError('Saved on this device — will sync once you’re back online.')
-        },
-      )
-    }
-  }, [])
+  const nameOf = (id: string): string => activitiesRef.current.find((a) => a.id === id)?.name ?? 'this activity'
+
+  const renameActivity = useCallback(
+    (id: string, name: string): void =>
+      patchActivity(id, { name }, { failure: `Couldn’t rename “${nameOf(id)}” to “${name}”.`, label: `Rename activity to “${name}”` }, async () =>
+        fromReasoned(await apiUpdateActivity(id, name), duplicateName(name)),
+      ),
+    [patchActivity],
+  )
+
+  const setActivityColor = useCallback(
+    (id: string, color: string | null): void =>
+      patchActivity(
+        id,
+        { color },
+        { failure: `Couldn’t change the colour of “${nameOf(id)}”.`, label: `Set activity colour${color ? ` ${color}` : ' to default'}` },
+        async () => fromBoolean(await apiSetActivityColor(id, color)),
+      ),
+    [patchActivity],
+  )
 
   const setActivityIcon = useCallback(
     (id: string, iconKey: string): void => {
-      const row = activities.find((a) => a.id === id)
+      const row = activitiesRef.current.find((a) => a.id === id)
       if (!row) return
-      setActivities((prev) => prev.map((a) => (a.id === id ? { ...a, iconKey } : a)))
-      if (supabaseConfigured) {
-        void writeThrough({ action: 'activity.update', entity: 'activity', recordId: id, op: 'save', args: [id, row.name, iconKey], label: `Change icon of “${row.name}”` }).then(
-          (out) => {
-            if (out.status !== 'ok') setError('Saved on this device — will sync once you’re back online.')
-          },
-        )
-      }
+      patchActivity(id, { iconKey }, { failure: `Couldn’t change the icon of “${row.name}”.`, label: `Change icon of “${row.name}”` }, async () =>
+        fromReasoned(await apiUpdateActivity(id, row.name, iconKey), duplicateName(row.name)),
+      )
     },
-    [activities],
+    [patchActivity],
   )
 
-  const setActivityNoteLabels = useCallback((id: string, first: string | null, second: string | null): void => {
-    setActivities((prev) => prev.map((a) => (a.id === id ? { ...a, noteLabel: first, secondNoteLabel: second } : a)))
-    if (supabaseConfigured) {
-      void writeThrough({ action: 'activity.setNoteLabels', entity: 'activity', recordId: id, op: 'save', args: [id, first, second], label: `Set note titles: ${[first, second].filter(Boolean).join(', ') || '(none)'}`, coalesce: true }).then(
-        (out) => {
-          if (out.status !== 'ok') setError('Saved on this device — will sync once you’re back online.')
+  const setActivityNoteLabels = useCallback(
+    (id: string, first: string | null, second: string | null): void =>
+      patchActivity(
+        id,
+        { noteLabel: first, secondNoteLabel: second },
+        {
+          failure: `Couldn’t save the note titles for “${nameOf(id)}”.`,
+          label: `Set note titles: ${[first, second].filter(Boolean).join(', ') || '(none)'}`,
         },
-      )
-    }
-  }, [])
+        async () => fromBoolean(await apiSetActivityNoteLabels(id, first, second)),
+      ),
+    [patchActivity],
+  )
 
-  const setHidden = useCallback((id: string, hidden: boolean): void => {
-    setActivities((prev) => prev.map((a) => (a.id === id ? { ...a, hidden } : a)))
-    if (supabaseConfigured) {
-      void writeThrough({ action: 'activity.setHidden', entity: 'activity', recordId: id, op: 'save', args: [id, hidden], label: `${hidden ? 'Hide' : 'Restore'} an activity`, coalesce: true }).then(
-        (out) => {
-          if (out.status !== 'ok') setError('Saved on this device — will sync once you’re back online.')
-        },
-      )
-    }
-  }, [])
+  const setHidden = useCallback(
+    (id: string, hidden: boolean): void =>
+      patchActivity(
+        id,
+        { hidden },
+        { failure: `Couldn’t ${hidden ? 'hide' : 'restore'} “${nameOf(id)}”.`, label: `${hidden ? 'Hide' : 'Restore'} activity “${nameOf(id)}”` },
+        async () => fromBoolean(await apiSetActivityHidden(id, hidden)),
+      ),
+    [patchActivity],
+  )
 
   const hideActivity = useCallback((id: string) => setHidden(id, true), [setHidden])
   const unhideActivity = useCallback((id: string) => setHidden(id, false), [setHidden])
 
   const reorder = useCallback((orderedIds: string[]): void => {
     const orderIndex = new Map(orderedIds.map((id, index) => [id, index]))
-    setActivities((prev) => prev.map((a) => (orderIndex.has(a.id) ? { ...a, sortOrder: orderIndex.get(a.id)! } : a)))
-    if (supabaseConfigured) {
-      void writeThrough({ action: 'activity.reorder', entity: 'activity', recordId: 'order', op: 'save', args: [orderedIds], label: 'Reorder activities', coalesce: true }).then(
-        (out) => {
-          if (out.status !== 'ok') setError('Saved on this device — will sync once you’re back online.')
-        },
-      )
+    const apply = () => setActivities((prev) => prev.map((a) => (orderIndex.has(a.id) ? { ...a, sortOrder: orderIndex.get(a.id)! } : a)))
+    if (!supabaseConfigured) {
+      apply()
+      return
     }
+    const previousOrder = new Map(activitiesRef.current.map((a) => [a.id, a.sortOrder]))
+    void serverWrite({
+      failure: 'Couldn’t save the new activity order.',
+      label: 'Reorder activities',
+      key: 'activity:order',
+      apply,
+      rollback: () => setActivities((prev) => prev.map((a) => (previousOrder.has(a.id) ? { ...a, sortOrder: previousOrder.get(a.id)! } : a))),
+      run: async () => fromBoolean(await apiReorderActivities(orderedIds)),
+    })
   }, [])
 
   const deleteActivity = useCallback(
@@ -342,5 +353,61 @@ export function useActivityHierarchy(): UseActivityHierarchyResult {
     [removeSubtreeLocally],
   )
 
-  return { activities, status, error, addActivity, renameActivity, setActivityIcon, setActivityColor, setActivityNoteLabels, hideActivity, unhideActivity, reorder, deleteActivity }
+  const reload = useCallback(async (): Promise<void> => {
+    const server = await apiListActivities()
+    if (server === null) return
+    setActivities(server)
+  }, [])
+
+  const copyActivities = useCallback(
+    async (sourceIds: readonly string[], tileId: string): Promise<BulkResult> => {
+      if (!supabaseConfigured) return { done: 0, error: OFFLINE_MESSAGE }
+      let done = 0
+      let error: string | null = null
+      for (const sourceId of sourceIds) {
+        const result = await apiCopyActivity(sourceId, tileId, generateId())
+        if (result.ok) done += 1
+        else {
+          error =
+            result.reason === 'not_found'
+              ? 'The copied activity no longer exists.'
+              : result.reason === 'invalid_target'
+                ? 'It can’t be pasted there.'
+                : OFFLINE_MESSAGE
+          break
+        }
+      }
+      if (done > 0) await reload()
+      return { done, error }
+    },
+    [reload],
+  )
+
+  const moveActivities = useCallback(
+    async (ids: readonly string[], tileId: string): Promise<BulkResult> => {
+      if (!supabaseConfigured) return { done: 0, error: OFFLINE_MESSAGE }
+      let done = 0
+      let error: string | null = null
+      for (const id of ids) {
+        const result = await apiMoveActivity(id, tileId)
+        if (result.ok) done += 1
+        else {
+          error =
+            result.reason === 'duplicate_name'
+              ? 'That tile already has an activity with this name.'
+              : result.reason === 'not_found'
+                ? 'The activity no longer exists.'
+                : result.reason === 'invalid_target'
+                  ? 'It can’t be moved there.'
+                  : OFFLINE_MESSAGE
+          break
+        }
+      }
+      if (done > 0) await reload()
+      return { done, error }
+    },
+    [reload],
+  )
+
+  return { activities, status, error, copyActivities, moveActivities, reload, addActivity, renameActivity, setActivityIcon, setActivityColor, setActivityNoteLabels, hideActivity, unhideActivity, reorder, deleteActivity }
 }

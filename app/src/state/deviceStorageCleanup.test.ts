@@ -86,17 +86,23 @@ describe('keeping the sign-in on a full device', () => {
 })
 
 describe('routine clean-up', () => {
-  it('drops only copies past the kept window', () => {
+  it('signed in with nothing waiting to be sent, removes every device copy of the account’s data', () => {
     store.map.set('mindful-me:board:2026-01-05', '[]')
     store.map.set('mindful-me:board:2026-12-10', '[]')
     store.map.set('mindful-me:dismissed:2026-12-01', '[]')
     store.map.set('mindful-me:header-buttons:snapshot:f2', '[]')
     store.map.set(SESSION_KEY, SESSION)
-    expect(freeDeviceStorage({ urgent: false, serverBacked: true }, NOW)).toBe(2)
-    expect([...store.map.keys()].sort()).toEqual([
-      'mindful-me:board:2026-12-10',
-      'mindful-me:header-buttons:snapshot:f2',
-      SESSION_KEY,
-    ])
+    expect(freeDeviceStorage({ urgent: false, serverBacked: true }, NOW)).toBe(4)
+    expect([...store.map.keys()].sort()).toEqual([SESSION_KEY])
+  })
+
+  it('while an older change is still waiting to be sent, drops only copies past the kept window', () => {
+    store.map.set('mindful-me:syncQueue:v1', JSON.stringify([{ id: 'q', referenceDateISO: '2026-12-10' }]))
+    store.map.set('mindful-me:board:2026-01-05', '[]')
+    store.map.set('mindful-me:board:2026-12-10', '[]')
+    store.map.set('mindful-me:header-buttons:snapshot:f2', '[]')
+    expect(freeDeviceStorage({ urgent: false, serverBacked: true }, NOW)).toBe(1)
+    expect(store.map.has('mindful-me:board:2026-12-10')).toBe(true)
+    expect(store.map.has('mindful-me:header-buttons:snapshot:f2')).toBe(true)
   })
 })

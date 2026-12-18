@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { apiListSupplementCompletions } from '@/api/supplements'
-import { reconcileList } from '@/domain/reconcileList'
+import { apiListSupplementCompletions, apiSetSupplementCompletion } from '@/api/supplements'
 import { fullDayChecklist, type SupplementCompletion, type SupplementItemConfig, type SupplementItemKey } from '@/domain/supplements'
-import { loadLocalSupplementCompletions, saveLocalSupplementCompletions } from '@/lib/supplementsLocalStore'
 import { supabaseConfigured } from '@/lib/supabaseClient'
-import { getPendingIds, writeThrough } from './pendingWrites'
+import { fromNullable, serverWrite } from './serverWrite'
 
 export type SupplementsStatus = 'idle' | 'loading' | 'ready' | 'error'
 
@@ -17,14 +15,11 @@ export interface UseSupplementCompletionsResult {
 }
 
 /**
- * One calendar day's checklist for ONE checklist-category header button:
- * local-first (rule 6) + a background sync, mirroring
- * `state/useNoteEntries.ts` exactly, generalized from "one button's whole
- * history" to "one day's checklist" — the genuinely new interaction shape
- * this control needs (see `domain/supplements.ts`'s own doc comment).
- * Generalized further, this round, from "the one Supplements button" to
- * "any checklist-category button" — `headerButtonId`/`items` come from that
- * button's own `HeaderButtonConfig`.
+ * One calendar day's checklist for ONE checklist-category header button
+ * (`headerButtonId`/`items` come from that button's own `HeaderButtonConfig`),
+ * read from the server. A tick shows at once and is sent straight away; if
+ * the server doesn't confirm it, it is undone and an on-screen notice says so.
+ * Nothing is stored on the device.
  *
  * `active` gates the network fetch so a popover that has never been opened
  * never issues a request — `ChecklistButton` passes its own `open` state
@@ -36,16 +31,16 @@ export function useSupplementCompletions(
   localDate: string,
   active: boolean,
 ): UseSupplementCompletionsResult {
-  const [entries, setEntries] = useState<SupplementCompletion[]>(
-    () => loadLocalSupplementCompletions(headerButtonId, localDate) ?? [],
-  )
+  const [entries, setEntries] = useState<SupplementCompletion[]>([])
+  const entriesRef = useRef(entries)
+  entriesRef.current = entries
   const [status, setStatus] = useState<SupplementsStatus>('idle')
   const [error, setError] = useState<string | null>(null)
   const hasFetchedRef = useRef<string | null>(null)
 
-  // The local-cache read is per (button, day) — re-read whenever the header date or button changes.
+  // A different button or day starts empty until the server answers for it.
   useEffect(() => {
-    setEntries(loadLocalSupplementCompletions(headerButtonId, localDate) ?? [])
+    setEntries([])
   }, [headerButtonId, localDate])
 
   useEffect(() => {
@@ -62,22 +57,10 @@ export function useSupplementCompletions(
       if (cancelled) return
       if (server === null) {
         setStatus('error')
-        setError('Could not load today’s checklist — showing what’s saved on this device.')
+        setError('Could not load today’s checklist. Check your connection and try again.')
         return
       }
-      // The server answers for everything it has confirmed — but a tick the user
-      // made that the server hasn't confirmed yet is never erased by it.
-      const pending = getPendingIds('supplement')
-      const keyOf = (entry: SupplementCompletion) => `${headerButtonId}:${localDate}:${entry.itemKey}`
-      const merged = reconcileList(
-        loadLocalSupplementCompletions(headerButtonId, localDate) ?? [],
-        server,
-        pending.save,
-        pending.delete,
-        keyOf,
-      )
-      setEntries(merged)
-      saveLocalSupplementCompletions(headerButtonId, localDate, merged)
+      setEntries(server)
       setStatus('ready')
     })
     return () => {
@@ -88,9 +71,6 @@ export function useSupplementCompletions(
   const setCompletion = useCallback(
     async (itemKey: SupplementItemKey, done: boolean, note: string): Promise<void> => {
       setError(null)
-
-      // Local-first (rule 6): visible and durable on this device before any
-      // network round-trip even starts.
       const optimistic: SupplementCompletion = {
         itemKey,
         localDate,
@@ -98,31 +78,25 @@ export function useSupplementCompletions(
         note,
         completedAt: done ? new Date().toISOString() : null,
       }
-      const withoutItem = entries.filter((entry) => entry.itemKey !== itemKey)
-      const next = [...withoutItem, optimistic]
-      setEntries(next)
-      saveLocalSupplementCompletions(headerButtonId, localDate, next)
-
-      if (supabaseConfigured) {
-        const out = await writeThrough<SupplementCompletion>({
-          action: 'supplement.set',
-          entity: 'supplement',
-          recordId: `${headerButtonId}:${localDate}:${itemKey}`,
-          op: 'save',
-          args: [headerButtonId, itemKey, localDate, done, note],
-          label: `${done ? 'Tick' : 'Untick'} checklist item “${itemKey}” for ${localDate}${note ? ` — ${note}` : ''}`,
-          coalesce: true,
-        })
-        if (out.status !== 'ok' || !out.result) {
-          setError('Saved on this device — will sync once you’re back online.')
-        } else {
-          const reconciled = [...withoutItem, out.result]
-          setEntries(reconciled)
-          saveLocalSupplementCompletions(headerButtonId, localDate, reconciled)
-        }
+      const put = (entry: SupplementCompletion | undefined) =>
+        setEntries((prev) => [...prev.filter((e) => e.itemKey !== itemKey), ...(entry ? [entry] : [])])
+      if (!supabaseConfigured) {
+        put(optimistic)
+        return
       }
+      const before = entriesRef.current.find((e) => e.itemKey === itemKey)
+      const itemLabel = items.find((item) => item.key === itemKey)?.label ?? itemKey
+      await serverWrite<SupplementCompletion>({
+        failure: `Couldn’t ${done ? 'tick' : 'untick'} “${itemLabel}”.`,
+        label: `${done ? 'Tick' : 'Untick'} checklist item “${itemLabel}” for ${localDate}`,
+        key: `supplement:${headerButtonId}:${localDate}:${itemKey}`,
+        apply: () => put(optimistic),
+        rollback: () => put(before),
+        run: async () => fromNullable(await apiSetSupplementCompletion(headerButtonId, itemKey, localDate, done, note)),
+        onSuccess: (saved) => put(saved),
+      })
     },
-    [entries, headerButtonId, localDate],
+    [headerButtonId, items, localDate],
   )
 
   return { checklist: fullDayChecklist(items, localDate, entries), status, error, setCompletion }

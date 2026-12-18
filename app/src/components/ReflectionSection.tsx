@@ -1,5 +1,8 @@
-import { useId, useState } from 'react'
-import { ImagePlus, Pencil, Trash2 } from 'lucide-react'
+import { useEffect, useId, useState } from 'react'
+import * as Popover from '@radix-ui/react-popover'
+import { ClipboardPaste, Copy, ImagePlus, Pencil, Trash2 } from 'lucide-react'
+import { MenuItem } from '@/components/ui/MenuItem'
+import { useLongPressMenu } from '@/components/ui/useLongPressMenu'
 import { EditOverlay } from '@/components/editor/EditOverlay'
 import { CardEditPanel } from '@/components/editor/CardEditPanel'
 import { NewCardPanel } from '@/components/editor/NewCardPanel'
@@ -11,6 +14,9 @@ import { HiddenInSettingsLink } from '@/components/settings/HiddenItemsPanel'
 import { REORDER_ITEM_ATTR, useSelectableReorder } from '@/components/ui/useSelectableReorder'
 import { useEditMode } from '@/state/EditModeContext'
 import { useReflectionCards } from '@/state/useReflectionCards'
+import { useSharedHeaderButtons } from '@/state/HeaderButtonsContext'
+import { useStructureTransfer } from '@/state/useStructureTransfer'
+import { StructureTransferBar } from '@/components/StructureTransferBar'
 import { REFLECTION_CARDS } from '@/data/reflectionCards'
 import { asCategoryGroups } from '@/domain/reflectionCardGroups'
 import { cn } from '@/lib/utils'
@@ -45,7 +51,14 @@ export function ReflectionSection({ editMode = false }: { editMode?: boolean }) 
     moveGroup,
     hideCard,
     canAddCard,
+    reload: reloadCards,
   } = useReflectionCards()
+  const { reload: reloadButtons } = useSharedHeaderButtons()
+  // A pasted tile brings its own buttons, so both lists are read again.
+  const transfer = useStructureTransfer(() => {
+    reloadCards()
+    reloadButtons()
+  })
   const idBase = useId()
   const { editMode: globalEditMode, toggleStateTilesEdit } = useEditMode()
   const [pendingDelete, setPendingDelete] = useState<number | null>(null)
@@ -66,12 +79,39 @@ export function ReflectionSection({ editMode = false }: { editMode?: boolean }) 
   // them, then drag — the selection travels together, within a category or into another.
   // A press that doesn't move only selects; the pencil opens the editor, and the editor
   // also has Category and Move earlier / later, so dragging is never the only way.
-  const { lanes, draggingId, draggingIds, itemProps, laneRef, isSelected, wobbles, toggleSelected } = useSelectableReorder({
+  const { lanes, selectedIds, draggingId, draggingIds, itemProps, laneRef, isSelected, wobbles, toggleSelected } = useSelectableReorder({
     lanes: rows.map((row) => ({ groupId: row.group.id, buttonIds: row.cards.map(String) })),
     enabled: editMode,
     onCommit: (layout) => report(arrange(layout)),
   })
   const categoryGroups = asCategoryGroups(groups)
+  // Long press or right-click on a tile opens its menu: Copy (the whole selection when the tile is part of it),
+  // and Paste into the tile's category.
+  const { menuId, setMenuId, startPress, movePress, cancelPress, openOnContextMenu } = useLongPressMenu<number>({
+    enabled: editMode && transfer.enabled,
+  })
+  const selectedCards = selectedIds.map(Number).filter((n) => Number.isInteger(n))
+  const selectedGroupId = rows.find((row) => row.cards.includes(selectedCards[0] ?? -1))?.group.id ?? null
+  const pasteGroupId = selectedGroupId ?? groups[0]?.id ?? null
+  // Ctrl/Cmd + C copies the selected tiles, Ctrl/Cmd + V pastes them (forms only); the bar does it by tapping.
+  useEffect(() => {
+    if (!editMode || !transfer.enabled) return
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return
+      const el = event.target as HTMLElement | null
+      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return
+      if (event.key === 'c' && selectedCards.length > 0) {
+        event.preventDefault()
+        transfer.copyTiles(selectedCards)
+      } else if (event.key === 'v' && transfer.clipboard?.kind === 'state-tiles' && !transfer.busy) {
+        event.preventDefault()
+        void transfer.pasteTiles(pasteGroupId, false)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editMode, transfer, selectedIds.join(','), pasteGroupId])
   // A category's name only earns a heading when there is more than one, or while editing them.
   const showHeadings = editMode || rows.filter((row) => row.cards.length > 0).length > 1
   const shownCount = rows.reduce((total, row) => total + row.cards.length, 0)
@@ -92,6 +132,22 @@ export function ReflectionSection({ editMode = false }: { editMode?: boolean }) 
           disabled={globalEditMode}
         />
       </div>
+
+      {editMode && transfer.enabled && (
+        <div className="mt-lg">
+          <StructureTransferBar
+            kind="state-tiles"
+            selectedCount={selectedCards.length}
+            clipboard={transfer.clipboard}
+            targets={groups.map((g) => ({ id: g.id, label: g.name }))}
+            defaultTargetId={selectedGroupId ?? undefined}
+            busy={transfer.busy}
+            message={transfer.message}
+            onCopy={() => transfer.copyTiles(selectedCards)}
+            onPaste={(targetId, withLog) => void transfer.pasteTiles(targetId, withLog)}
+          />
+        </div>
+      )}
 
       <div className="mt-xl flex flex-col mobile:mt-lg">
         {rows.map((row, index) => {
@@ -156,7 +212,14 @@ export function ReflectionSection({ editMode = false }: { editMode?: boolean }) 
                             {...(dragProps
                               ? {
                                   ref: dragProps.ref,
-                                  onPointerDown: dragProps.onPointerDown,
+                                  onPointerDown: (event: React.PointerEvent<HTMLElement>) => {
+                                    dragProps.onPointerDown(event)
+                                    startPress(card.number, event)
+                                  },
+                                  onPointerMove: movePress,
+                                  onPointerUp: cancelPress,
+                                  onPointerCancel: cancelPress,
+                                  onContextMenu: openOnContextMenu(card.number),
                                   style: dragProps.style,
                                   'data-dragging': dragProps['data-dragging'],
                                   [REORDER_ITEM_ATTR]: '',
@@ -211,6 +274,54 @@ export function ReflectionSection({ editMode = false }: { editMode?: boolean }) 
                                 open={isOpen}
                                 onOpenChange={(next) => setOpenCard(next ? card.number : null)}
                               />
+                            )}
+                            {editMode && transfer.enabled && (
+                              <Popover.Root open={menuId === card.number} onOpenChange={(open) => setMenuId(open ? card.number : null)}>
+                                <Popover.Anchor className="pointer-events-none absolute inset-0" />
+                                <Popover.Portal>
+                                  <Popover.Content
+                                    align="start"
+                                    sideOffset={6}
+                                    onOpenAutoFocus={(event) => event.preventDefault()}
+                                    {...{ [REORDER_ITEM_ATTR]: '' }}
+                                    className="z-[60] flex w-[230px] flex-col rounded-md border border-line bg-surface p-xs shadow-elevation-2"
+                                  >
+                                    <MenuItem
+                                      icon={<Copy aria-hidden="true" className="size-[14px]" />}
+                                      onSelect={() => {
+                                        setMenuId(null)
+                                        transfer.copyTiles(selectedCards.includes(card.number) ? selectedCards : [card.number])
+                                      }}
+                                    >
+                                      {selectedCards.includes(card.number) && selectedCards.length > 1
+                                        ? `Copy ${selectedCards.length} state tiles`
+                                        : 'Copy'}
+                                    </MenuItem>
+                                    {transfer.clipboard?.kind === 'state-tiles' && (
+                                      <>
+                                        <MenuItem
+                                          icon={<ClipboardPaste aria-hidden="true" className="size-[14px]" />}
+                                          onSelect={() => {
+                                            setMenuId(null)
+                                            void transfer.pasteTiles(row.group.id, false)
+                                          }}
+                                        >
+                                          Paste here (forms only)
+                                        </MenuItem>
+                                        <MenuItem
+                                          icon={<ClipboardPaste aria-hidden="true" className="size-[14px]" />}
+                                          onSelect={() => {
+                                            setMenuId(null)
+                                            void transfer.pasteTiles(row.group.id, true)
+                                          }}
+                                        >
+                                          Paste here with log data
+                                        </MenuItem>
+                                      </>
+                                    )}
+                                  </Popover.Content>
+                                </Popover.Portal>
+                              </Popover.Root>
                             )}
                             {editMode && (
                               <span data-reorder-ignore="">

@@ -14,3 +14,20 @@ export function onAppVisibilityChange(onChange: (visible: boolean) => void): () 
   document.addEventListener('visibilitychange', handler)
   return () => document.removeEventListener('visibilitychange', handler)
 }
+
+/**
+ * Asks the browser to confirm before the page is closed or reloaded while
+ * `shouldWarn()` is true — used while a change is still on its way to the
+ * server, so leaving can't cut it off unseen. Returns an unsubscribe.
+ */
+export function warnBeforeLeaving(shouldWarn: () => boolean): () => void {
+  if (typeof window === 'undefined') return () => {}
+  const handler = (event: BeforeUnloadEvent) => {
+    if (!shouldWarn()) return
+    event.preventDefault()
+    // Older browsers only show the prompt when a value is set.
+    event.returnValue = ''
+  }
+  window.addEventListener('beforeunload', handler)
+  return () => window.removeEventListener('beforeunload', handler)
+}

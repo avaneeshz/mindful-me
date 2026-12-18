@@ -16,12 +16,12 @@ import { NeedsAttentionPage } from '@/routes/NeedsAttentionPage'
 import { PosPage } from '@/modules/pos'
 import { POS_ENABLED } from '@/lib/featureFlags'
 import { StorageNotice } from '@/components/StorageNotice'
+import { WriteFailureNotices } from '@/components/WriteFailureNotices'
 import { AuthProvider, resolveGateView, useAuth } from '@/state/AuthContext'
 import { BoardProvider, useBoard } from '@/state/BoardContext'
 import { PickerDataProvider } from '@/state/PickerDataContext'
 import { HeaderButtonsProvider } from '@/state/HeaderButtonsContext'
 import { InterfaceProvider, useInterfaceMode } from '@/state/InterfaceContext'
-import { ThemeProvider } from '@/state/ThemeContext'
 import { EditModeProvider, useEditMode } from '@/state/EditModeContext'
 import { EditLockHint } from '@/components/ui/EditLock'
 import { useHealthAutoSync } from '@/state/useHealthAutoSync'
@@ -73,13 +73,11 @@ function useHasContentBelow(ref: React.RefObject<HTMLElement | null>): boolean {
 
 export default function App({ now }: AppProps = {}) {
   return (
-    <ThemeProvider>
-      <InterfaceProvider>
-        <AuthProvider>
-          <AuthGate now={now} />
-        </AuthProvider>
-      </InterfaceProvider>
-    </ThemeProvider>
+    <InterfaceProvider>
+      <AuthProvider>
+        <AuthGate now={now} />
+      </AuthProvider>
+    </InterfaceProvider>
   )
 }
 
@@ -232,6 +230,7 @@ function AuthedApp({ now }: { now?: Date }) {
               />
             </div>
           </div>
+          <WriteFailureNotices />
           </EditModeProvider>
         </BoardProvider>
       </HeaderButtonsProvider>

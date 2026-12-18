@@ -211,6 +211,13 @@ export type BoardAction =
    * without queuing anything to sync — there is nothing on the server to remove.
    */
   | { type: 'discardActivity'; id: string }
+  /**
+   * Puts ONE activity back to a given version, or removes it (`activity: null`),
+   * leaving every other activity alone. How a change the server didn't confirm
+   * is undone on screen, and how Retry shows it again (`BoardContext`). Never
+   * produces a sync intent of its own.
+   */
+  | { type: 'setActivityVersion'; id: string; activity: ScheduledActivity | null }
   | {
       type: 'quickLogActivity'
       cardName: string
@@ -709,6 +716,21 @@ export function boardReducer(state: BoardState, action: BoardAction): BoardState
       return {
         ...state,
         activities: state.activities.map((a) => (a.id === activity.id ? updated : a)),
+      }
+    }
+
+    case 'setActivityVersion': {
+      const exists = state.activities.some((a) => a.id === action.id)
+      if (action.activity === null) {
+        if (!exists) return state
+        return boardReducer(state, { type: 'discardActivity', id: action.id })
+      }
+      const version = action.activity
+      return {
+        ...state,
+        activities: exists ? state.activities.map((a) => (a.id === action.id ? version : a)) : [...state.activities, version],
+        // A removal waiting for Undo is moot once the server has put the activity back.
+        removal: state.removal?.activity.id === action.id ? null : state.removal,
       }
     }
 

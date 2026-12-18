@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { renderDayExportPdf } from './dayExportPdf'
+import { renderDayExportPdf, renderFramesExportPdf } from './dayExportPdf'
 import type { DayExportData } from '@/domain/dayExport'
 
 const EMPTY_DATA: DayExportData = {
@@ -70,5 +70,20 @@ describe('renderDayExportPdf', () => {
       })),
     }
     expect(() => renderDayExportPdf(many)).not.toThrow()
+  })
+})
+
+describe('renderFramesExportPdf', () => {
+  it('starts every frame on its own page, in the order given', () => {
+    const doc = renderFramesExportPdf([
+      { frame: 1, frameName: 'Frame 1', data: FULL_DATA },
+      { frame: 3, frameName: 'Work', data: EMPTY_DATA },
+    ])
+    expect(doc.getNumberOfPages()).toBe(2)
+  })
+
+  it('is a single page for a single short frame', () => {
+    const doc = renderFramesExportPdf([{ frame: 2, frameName: 'Frame 2', data: EMPTY_DATA }])
+    expect(doc.getNumberOfPages()).toBe(1)
   })
 })

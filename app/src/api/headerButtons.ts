@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabaseClient'
+import { isPermanentRejection, rejectionMessage, type RejectionSubject } from '@/domain/serverRejection'
 import { dedupeHeaderButtonInput } from '@/domain/headerButtonForm'
 import {
   headerButtonConfigFromDto,
@@ -10,6 +11,23 @@ import {
   type HeaderButtonGroupDto,
   type HeaderButtonLayout,
 } from '@/domain/headerButtons'
+
+/** The server refused a change for good (a duplicate name, bad data…): `rejected` is the sentence to show. */
+export interface WriteRejection {
+  rejected: string
+}
+
+export function isWriteRejection(value: unknown): value is WriteRejection {
+  return typeof value === 'object' && value !== null && typeof (value as WriteRejection).rejected === 'string'
+}
+
+function refusal(
+  error: { code?: string | null; message: string },
+  subject: RejectionSubject,
+  name: string,
+): WriteRejection | null {
+  return isPermanentRejection(error) ? { rejected: rejectionMessage(error, subject, name) } : null
+}
 
 /**
  * The effective per-user button list — `public.list_header_buttons()`.
@@ -92,7 +110,7 @@ export interface CreateHeaderButtonInput {
  * failure to reach/read the server — the caller already holds the
  * local-first copy (rule 6).
  */
-export async function apiCreateHeaderButton(rawInput: CreateHeaderButtonInput): Promise<string | null> {
+export async function apiCreateHeaderButton(rawInput: CreateHeaderButtonInput): Promise<string | null | WriteRejection> {
   if (!supabase) return null
   const { input } = dedupeHeaderButtonInput(rawInput)
   const { data, error } = await supabase.rpc('create_header_button', {
@@ -113,6 +131,8 @@ export async function apiCreateHeaderButton(rawInput: CreateHeaderButtonInput): 
     ...(input.tileCard != null ? { p_tile_card: input.tileCard } : {}),
   })
   if (error) {
+    const refused = refusal(error, 'button', input.label)
+    if (refused) return refused
     // eslint-disable-next-line no-console
     console.warn('[headerButtons] create_header_button failed — kept locally, will retry on next load', error.message)
     return null
@@ -130,7 +150,7 @@ export interface UpdateHeaderButtonInput {
   checklistItems?: { key?: string; label: string }[] | null
 }
 
-export async function apiUpdateHeaderButton(rawInput: UpdateHeaderButtonInput): Promise<boolean> {
+export async function apiUpdateHeaderButton(rawInput: UpdateHeaderButtonInput): Promise<boolean | WriteRejection> {
   if (!supabase) return false
   const { input } = dedupeHeaderButtonInput(rawInput)
   const { error } = await supabase.rpc('update_header_button', {
@@ -143,6 +163,8 @@ export async function apiUpdateHeaderButton(rawInput: UpdateHeaderButtonInput): 
     p_checklist_items: input.checklistItems ?? null,
   })
   if (error) {
+    const refused = refusal(error, 'button', input.label)
+    if (refused) return refused
     // eslint-disable-next-line no-console
     console.warn('[headerButtons] update_header_button failed — kept locally, will retry on next load', error.message)
     return false
@@ -227,7 +249,7 @@ export async function apiListTileHeaderButtonGroups(): Promise<HeaderButtonGroup
 }
 
 /** `id` is client-supplied, so a dropped-connection retry never creates a second category. `tileCard` makes it a State Tile's. */
-export async function apiCreateHeaderButtonGroup(id: string, name: string, tileCard?: number | null): Promise<string | null> {
+export async function apiCreateHeaderButtonGroup(id: string, name: string, tileCard?: number | null): Promise<string | null | WriteRejection> {
   if (!supabase) return null
   const { data, error } = await supabase.rpc('create_header_button_group', {
     p_name: name,
@@ -235,6 +257,8 @@ export async function apiCreateHeaderButtonGroup(id: string, name: string, tileC
     ...(tileCard != null ? { p_tile_card: tileCard } : {}),
   })
   if (error) {
+    const refused = refusal(error, 'category', name)
+    if (refused) return refused
     // eslint-disable-next-line no-console
     console.warn('[headerButtons] create_header_button_group failed — kept locally, will retry', error.message)
     return null
@@ -242,10 +266,12 @@ export async function apiCreateHeaderButtonGroup(id: string, name: string, tileC
   return data as string
 }
 
-export async function apiRenameHeaderButtonGroup(id: string, name: string): Promise<boolean> {
+export async function apiRenameHeaderButtonGroup(id: string, name: string): Promise<boolean | WriteRejection> {
   if (!supabase) return false
   const { error } = await supabase.rpc('rename_header_button_group', { p_id: id, p_name: name })
   if (error) {
+    const refused = refusal(error, 'category', name)
+    if (refused) return refused
     // eslint-disable-next-line no-console
     console.warn('[headerButtons] rename_header_button_group failed — kept locally, will retry', error.message)
     return false

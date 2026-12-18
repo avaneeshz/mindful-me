@@ -5,6 +5,7 @@ import { chipVariants } from '@/components/ui/chip'
 import { retryPendingWritesNow } from '@/state/pendingWrites'
 import { describeSyncIndicator, type SyncQueue } from '@/state/syncQueue'
 import { usePendingWrites } from '@/state/usePendingWrites'
+import { useSavesInFlight } from '@/state/useWriteFailures'
 import { cn } from '@/lib/utils'
 
 /**
@@ -77,10 +78,17 @@ export function SyncStatusPill({
   onRetryNow: () => void
   className?: string
 }) {
-  // Notes, tiles, activities, header buttons, supplements and daily values keep
-  // their own durable ledger; the pill reports both together.
+  // Changes on their way to the server right now, plus any an older version of
+  // the app left waiting on this device (`queue`, `pendingWrites`), which are
+  // still sent and shown until they clear.
   const pendingWrites = usePendingWrites()
-  const indicator = describeSyncIndicator([...queue, ...pendingWrites])
+  const saving = useSavesInFlight()
+  const indicator = describeSyncIndicator([
+    ...queue,
+    ...pendingWrites,
+    ...Array.from({ length: saving }, () => ({ status: 'pending' as const })),
+  ])
+  const hasEarlierChanges = queue.length + pendingWrites.length > 0
   // Changes the server refused for good wait for the user's decision instead of retrying.
   const refusedCount = [...queue, ...pendingWrites].filter((item) => item.permanent === true).length
   const isFailed = indicator.kind === 'failed'
@@ -139,11 +147,11 @@ export function SyncStatusPill({
         : `Saving ${indicator.count} changes…`
 
   const explanation = isSynced
-    ? 'All your changes are saved and backed up.'
+    ? 'All your changes are saved to your account.'
     : isFailed && refusedCount > 0
       ? `${refusedCount} ${refusedCount === 1 ? 'change was' : 'changes were'} refused by the server and ${refusedCount === 1 ? 'is' : 'are'} waiting for your decision. Nothing is lost — open "See what's waiting" to retry or discard.`
       : isFailed
-      ? `Couldn't sync ${indicator.count} ${indicator.count === 1 ? 'change' : 'changes'}. We'll keep retrying — you can also retry now.`
+      ? `Couldn't sync ${indicator.count} earlier ${indicator.count === 1 ? 'change' : 'changes'} from this device. We'll keep retrying — you can also retry now.`
       : `Saving ${indicator.count} ${indicator.count === 1 ? 'change' : 'changes'} to your account…`
 
   return (
@@ -191,7 +199,7 @@ export function SyncStatusPill({
               Retry now
             </button>
           )}
-          {!isSynced && (
+          {hasEarlierChanges && (
             <Link
               to="/settings/not-synced"
               onClick={() => setOpen(false)}

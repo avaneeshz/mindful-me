@@ -1,10 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  apiArrangeHeaderButtons,
+  apiCreateHeaderButton,
+  apiCreateHeaderButtonGroup,
   apiDeleteHeaderButton,
+  apiDeleteHeaderButtonGroup,
   apiListHeaderButtonGroups,
   apiListHeaderButtons,
   apiListTileHeaderButtonGroups,
   apiProvisionDefaultHeaderButtons,
+  apiRenameHeaderButtonGroup,
+  apiReorderHeaderButtonGroups,
+  apiReorderHeaderButtons,
+  apiSetHeaderButtonHidden,
+  apiUpdateHeaderButton,
   type CreateHeaderButtonInput,
   type HeaderButtonNoteFieldInput,
   type UpdateHeaderButtonInput,
@@ -30,17 +39,10 @@ import {
 } from '@/domain/headerButtons'
 import { dedupeHeaderButtonInput, duplicatesRemovedNotice, type NewHeaderButtonInput } from '@/domain/headerButtonForm'
 import { rowForLoggedActivity } from '@/domain/colors'
-import { reconcileList } from '@/domain/reconcileList'
 import { generateId } from '@/domain/scheduling'
-import {
-  loadLocalHeaderButtonGroups,
-  loadLocalHeaderButtons,
-  saveLocalHeaderButtonGroups,
-  saveLocalHeaderButtons,
-} from '@/lib/headerButtonsLocalStore'
 import { supabaseConfigured } from '@/lib/supabaseClient'
 import { useOptionalPickerData } from './PickerDataContext'
-import { getPendingIds, writeThrough } from './pendingWrites'
+import { fromBoolean, fromRejectable, serverWrite } from './serverWrite'
 
 /** One State Tile's buttons and categories — the same shape the header renders from. */
 export interface TileBoard {
@@ -73,6 +75,7 @@ export interface UseHeaderButtonsResult {
   groups: HeaderButtonGroup[]
   status: HeaderButtonsStatus
   error: string | null
+  clearError: () => void
   /** Set when a save dropped repeated values (see `dedupeHeaderButtonInput`); cleared by the next save. */
   notice: string | null
   /** `groupId` — the category the new button goes into; omitted, it goes into the first one. */
@@ -92,26 +95,34 @@ export interface UseHeaderButtonsResult {
   /** Its buttons (hidden ones too) move to `moveToId`, or the first other category. The last category can't be deleted. */
   deleteGroup: (id: string, moveToId?: string) => void
   reorderGroups: (orderedIds: string[]) => void
+  /** Reads buttons and categories from the server again (after a paste, which happens server-side). */
+  reload: () => void
 }
 
 /**
- * The effective per-user header-button list: local-first (rule 6, same as
- * every other control in this app) with a background sync, generalizing
- * `useNoteEntries`/`useDailyValue`'s own "local cache instant, server
- * reconciles once it answers" shape from one control's data to the set of
- * controls itself. Starts from `DEFAULT_HEADER_BUTTONS` (or this device's
- * own last-known snapshot) so the header renders instantly with zero
- * backend configured — additive capability, never a blocking fetch.
+ * The effective per-user header-button list, read from the server. Every
+ * change goes through `serverWrite`: shown at once, kept only if the server
+ * confirms it, rolled back with an on-screen notice if not. Nothing is kept
+ * on the device. With zero backend configured it is an in-memory preview of
+ * `DEFAULT_HEADER_BUTTONS`.
  */
 export function useHeaderButtons(): UseHeaderButtonsResult {
-  const [all, setAll] = useState<HeaderButtonConfig[]>(() => loadLocalHeaderButtons() ?? [...DEFAULT_HEADER_BUTTONS])
-  const [groups, setGroups] = useState<HeaderButtonGroup[]>(
-    () => loadLocalHeaderButtonGroups() ?? [...DEFAULT_HEADER_BUTTON_GROUPS],
-  )
+  // Signed in, nothing is shown until the server answers: a device copy would be a second, unprotected source of truth.
+  const [all, setAll] = useState<HeaderButtonConfig[]>(() => (supabaseConfigured ? [] : [...DEFAULT_HEADER_BUTTONS]))
+  const [groups, setGroups] = useState<HeaderButtonGroup[]>(() => [...DEFAULT_HEADER_BUTTON_GROUPS])
+  const allRef = useRef(all)
+  allRef.current = all
+  const groupsRef = useRef(groups)
+  groupsRef.current = groups
   const [status, setStatus] = useState<HeaderButtonsStatus>('idle')
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const hasFetchedRef = useRef(false)
+  const [reloadTick, setReloadTick] = useState(0)
+  const reload = useCallback(() => {
+    hasFetchedRef.current = false
+    setReloadTick((n) => n + 1)
+  }, [])
 
   useEffect(() => {
     if (hasFetchedRef.current) return
@@ -128,7 +139,7 @@ export function useHeaderButtons(): UseHeaderButtonsResult {
       if (cancelled) return
       if (server === null) {
         setStatus('error')
-        setError('Could not load your header buttons — showing what’s saved on this device.')
+        setError('Could not load your header buttons. Check your connection and reload.')
         return
       }
       // A genuinely empty list (not a failure — see `apiListHeaderButtons`'s
@@ -147,45 +158,23 @@ export function useHeaderButtons(): UseHeaderButtonsResult {
       }
       if (server === null) {
         setStatus('error')
-        setError('Could not load your header buttons — showing what’s saved on this device.')
+        setError('Could not load your header buttons. Check your connection and reload.')
         return
       }
-      // The server answers for everything it has confirmed — but never erases
-      // a button, edit, hide or reorder it hasn't confirmed yet. The device's
-      // own copy (updated synchronously on every change) is the "local" side.
-      const local = loadLocalHeaderButtons() ?? []
-      const pending = getPendingIds('headerButton')
-      const protectedIds = pending.save.has('order') ? new Set([...pending.save, ...local.map((b) => b.id)]) : pending.save
-      const merged = reconcileList(local, server, protectedIds, pending.delete, (b) => b.id)
-      setAll(merged)
-      saveLocalHeaderButtons(merged)
+      setAll(server)
 
       // Categories are read after the buttons: provisioning creates the first
-      // one server-side. A failed read keeps this device's copy. The header's
-      // and each State Tile's come from separate lists and are kept apart.
+      // one server-side. The header's and each State Tile's come from separate
+      // lists and are kept apart. The header always has at least one.
       const serverGroups = await apiListHeaderButtonGroups()
       const serverTileGroups = await apiListTileHeaderButtonGroups()
       if (cancelled) return
-      const localAll = loadLocalHeaderButtonGroups() ?? []
-      const headerLocal = localAll.filter((g) => groupTileCard(g) === null)
-      const tileLocal = localAll.filter((g) => groupTileCard(g) !== null)
-      const pendingGroups = getPendingIds('headerButtonGroup')
-      const protectFor = (local: HeaderButtonGroup[]) =>
-        pendingGroups.save.has('order') ? new Set([...pendingGroups.save, ...local.map((g) => g.id)]) : pendingGroups.save
-      const mergedHeader =
-        serverGroups && serverGroups.length > 0
-          ? reconcileList(headerLocal, serverGroups, protectFor(headerLocal), pendingGroups.delete, (g) => g.id)
-          : null
-      const mergedTile = serverTileGroups
-        ? reconcileList(tileLocal, serverTileGroups, protectFor(tileLocal), pendingGroups.delete, (g) => g.id)
-        : null
-      const headerChanged = mergedHeader !== null && mergedHeader.length > 0
-      if (headerChanged || mergedTile !== null) {
-        const headerPart = headerChanged ? mergedHeader : headerLocal.length > 0 ? headerLocal : [...DEFAULT_HEADER_BUTTON_GROUPS]
-        const next = [...headerPart, ...(mergedTile ?? tileLocal)]
-        setGroups(next)
-        saveLocalHeaderButtonGroups(next)
+      if (serverGroups === null || serverTileGroups === null) {
+        setStatus('error')
+        setError('Could not load your header categories. Check your connection and reload.')
+        return
       }
+      setGroups([...(serverGroups.length > 0 ? serverGroups : DEFAULT_HEADER_BUTTON_GROUPS), ...serverTileGroups])
       setStatus('ready')
     }
 
@@ -193,40 +182,19 @@ export function useHeaderButtons(): UseHeaderButtonsResult {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [reloadTick])
 
-  function commit(next: HeaderButtonConfig[]): void {
-    setAll(next)
-    saveLocalHeaderButtons(next)
-  }
-
-  function commitGroups(next: HeaderButtonGroup[]): void {
-    setGroups(next)
-    saveLocalHeaderButtonGroups(next)
-  }
-
-  /**
-   * Queues the server write for a layout. Only real server ids go over the
-   * wire: a button or category still carrying a device-made placeholder id
-   * (the local defaults) would make the whole call fail, and gets its real
-   * place on the next load instead.
-   */
-  function queueArrange(layout: HeaderButtonLayout, label: string): void {
-    if (!supabaseConfigured) return
-    const serverLayout = layout
+  /** Only real server ids go over the wire: a device-made placeholder id (the no-backend defaults) would make the whole call fail. */
+  function serverLayoutOf(layout: HeaderButtonLayout): HeaderButtonLayout {
+    return layout
       .filter((entry) => isUuid(entry.groupId))
       .map((entry) => ({ groupId: entry.groupId, buttonIds: entry.buttonIds.filter(isUuid) }))
-    void writeThrough({
-      action: 'headerButton.arrange',
-      entity: 'headerButton',
-      recordId: 'order',
-      op: 'save',
-      args: [serverLayout],
-      label,
-      coalesce: true,
-    }).then((out) => {
-      if (out.status !== 'ok') setError('Saved on this device — will sync once you’re back online.')
-    })
+  }
+
+  /** Puts every button's place (category and order) back to what it was before a change the server didn't confirm. */
+  function restorePlaces(before: readonly HeaderButtonConfig[]): () => void {
+    const place = new Map(before.map((b) => [b.id, { sortOrder: b.sortOrder, groupId: b.groupId }]))
+    return () => setAll((prev) => prev.map((b) => (place.has(b.id) ? { ...b, ...place.get(b.id)! } : b)))
   }
 
   /**
@@ -234,8 +202,7 @@ export function useHeaderButtons(): UseHeaderButtonsResult {
    * `id`/`options` for a brand-new field) into the full local
    * `HeaderButtonNoteField[]` shape — a locally-generated id for a new field
    * is provisional (the server assigns its own on create/update, reconciled
-   * on the next fetch) but lets this optimistic write render immediately,
-   * same as every other locally-generated id in this hook (rule 6).
+   * on the next fetch) but lets the change render immediately.
    */
   function normalizeNoteFields(fields: CreateHeaderButtonInput['noteFields']): HeaderButtonNoteField[] {
     return (fields ?? []).map((field) => ({
@@ -253,8 +220,9 @@ export function useHeaderButtons(): UseHeaderButtonsResult {
       setNotice(duplicatesRemovedNotice(input.label, removed))
       const id = generateId()
       const tile = input.tileCard ?? null
-      const scopeGroups = groups.filter((g) => groupTileCard(g) === tile)
-      const maxSortOrder = all.reduce((max, b) => Math.max(max, b.sortOrder), -1)
+      const current = allRef.current
+      const scopeGroups = groupsRef.current.filter((g) => groupTileCard(g) === tile)
+      const maxSortOrder = current.reduce((max, b) => Math.max(max, b.sortOrder), -1)
       const created: HeaderButtonConfig = {
         id,
         category: input.category,
@@ -278,246 +246,238 @@ export function useHeaderButtons(): UseHeaderButtonsResult {
           label: item.label,
         })),
       }
-      commit([...all, created])
-
-      if (supabaseConfigured) {
-        // The server files a new button under the first category; once it exists there, put it where it was added.
-        const placement =
-          created.groupId !== null
-            ? layoutFromRows(
-                groupHeaderButtons(
-                  scopeGroups,
-                  partitionHeaderButtons([...all, created].filter((b) => buttonTileCard(b) === tile)).visible,
-                ),
-              )
-            : null
-
-        void writeThrough({
-          action: 'headerButton.create',
-          entity: 'headerButton',
-          recordId: id,
-          op: 'save',
-          args: [{ ...input, id, checklistItems: created.checklistItems.map((item) => ({ key: item.key, label: item.label })) }],
-          label: `Add header button “${created.label}”`,
-        }).then((out) => {
-          if (out.status !== 'ok') setError('Saved on this device — will sync once you’re back online.')
-          // Sent only after the create: the move needs the button to exist. A queued create is replayed first (oldest first).
-          if (placement && out.status !== 'rejected') queueArrange(placement, `Place “${created.label}” in its category`)
-        })
+      if (!supabaseConfigured) {
+        setAll((prev) => [...prev, created])
+        return created
       }
 
+      // The server files a new button under the first category; once it exists there, put it where it was added.
+      const placement =
+        created.groupId !== null
+          ? layoutFromRows(
+              groupHeaderButtons(scopeGroups, partitionHeaderButtons([...current, created].filter((b) => buttonTileCard(b) === tile)).visible),
+            )
+          : null
+
+      void serverWrite({
+        failure: `Couldn’t add header button “${created.label}”.`,
+        label: `Add header button “${created.label}”`,
+        key: `headerButton:${id}`,
+        apply: () => setAll((prev) => (prev.some((b) => b.id === id) ? prev : [...prev, created])),
+        rollback: () => setAll((prev) => prev.filter((b) => b.id !== id)),
+        run: async () =>
+          fromRejectable(await apiCreateHeaderButton({ ...input, id, checklistItems: created.checklistItems.map((item) => ({ key: item.key, label: item.label })) })),
+        onSuccess: () => {
+          if (!placement) return
+          void serverWrite({
+            failure: `“${created.label}” was added, but couldn’t be moved into its category.`,
+            label: `Place “${created.label}” in its category`,
+            key: 'headerButton:order',
+            // The button exists in the server's first category: show that.
+            rollback: reload,
+            run: async () => fromBoolean(await apiArrangeHeaderButtons(serverLayoutOf(placement))),
+          })
+        },
+      })
       return created
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [all, groups],
+    [],
   )
 
   const updateButton = useCallback(
     (rawInput: UpdateHeaderButtonInput & { category: HeaderButtonConfig['category'] }): void => {
       const { input, removed } = dedupeHeaderButtonInput(rawInput)
       setNotice(duplicatesRemovedNotice(input.label, removed))
-      const next = all.map((button) => {
-        if (button.id !== input.id) return button
-        return {
-          ...button,
-          label: input.label,
-          quickLogTypeLabel: input.quickLogTypeLabel ?? button.quickLogTypeLabel,
-          dayValueTarget: input.dayValueTarget ?? button.dayValueTarget,
-          noteFields: input.noteFields ? normalizeNoteFields(input.noteFields) : button.noteFields,
-          noteTypes: input.noteTypes ?? button.noteTypes,
-          checklistItems: input.checklistItems
-            ? input.checklistItems.map((item, index) => ({
-                key: item.key ?? `item_${index}_${input.id.slice(0, 8)}_${Date.now()}`,
-                label: item.label,
-              }))
-            : button.checklistItems,
-        }
+      const before = allRef.current.find((b) => b.id === input.id)
+      if (!before) return
+      const after: HeaderButtonConfig = {
+        ...before,
+        label: input.label,
+        quickLogTypeLabel: input.quickLogTypeLabel ?? before.quickLogTypeLabel,
+        dayValueTarget: input.dayValueTarget ?? before.dayValueTarget,
+        noteFields: input.noteFields ? normalizeNoteFields(input.noteFields) : before.noteFields,
+        noteTypes: input.noteTypes ?? before.noteTypes,
+        checklistItems: input.checklistItems
+          ? input.checklistItems.map((item, index) => ({
+              key: item.key ?? `item_${index}_${input.id.slice(0, 8)}_${Date.now()}`,
+              label: item.label,
+            }))
+          : before.checklistItems,
+      }
+      const apply = () => setAll((prev) => prev.map((b) => (b.id === input.id ? after : b)))
+      if (!supabaseConfigured) {
+        apply()
+        return
+      }
+      void serverWrite({
+        failure: `Couldn’t save header button “${input.label}”.`,
+        label: `Edit header button “${input.label}”`,
+        key: `headerButton:${input.id}`,
+        apply,
+        rollback: () => setAll((prev) => prev.map((b) => (b.id === input.id ? before : b))),
+        run: async () => fromRejectable(await apiUpdateHeaderButton(input)),
       })
-      commit(next)
-
-      if (supabaseConfigured) {
-        void writeThrough({
-          action: 'headerButton.update',
-          entity: 'headerButton',
-          recordId: input.id,
-          op: 'save',
-          args: [input],
-          label: `Edit header button “${input.label}”`,
-        }).then((out) => {
-          if (out.status !== 'ok') setError('Saved on this device — will sync once you’re back online.')
-        })
-      }
     },
-    [all],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
   )
 
-  const setHidden = useCallback(
-    (id: string, hidden: boolean): void => {
-      commit(all.map((button) => (button.id === id ? { ...button, hidden } : button)))
-      const label = all.find((button) => button.id === id)?.label ?? 'a button'
-      if (supabaseConfigured) {
-        void writeThrough({
-          action: 'headerButton.setHidden',
-          entity: 'headerButton',
-          recordId: id,
-          op: 'save',
-          args: [id, hidden],
-          label: `${hidden ? 'Hide' : 'Restore'} header button “${label}”`,
-          coalesce: true,
-        }).then((out) => {
-          if (out.status !== 'ok') setError('Saved on this device — will sync once you’re back online.')
-        })
-      }
-    },
-    [all],
-  )
+  const setHidden = useCallback((id: string, hidden: boolean): void => {
+    const apply = () => setAll((prev) => prev.map((b) => (b.id === id ? { ...b, hidden } : b)))
+    if (!supabaseConfigured) {
+      apply()
+      return
+    }
+    const label = allRef.current.find((b) => b.id === id)?.label ?? 'this button'
+    void serverWrite({
+      failure: `Couldn’t ${hidden ? 'hide' : 'restore'} header button “${label}”.`,
+      label: `${hidden ? 'Hide' : 'Restore'} header button “${label}”`,
+      key: `headerButton:${id}`,
+      apply,
+      rollback: () => setAll((prev) => prev.map((b) => (b.id === id ? { ...b, hidden: !hidden } : b))),
+      run: async () => fromBoolean(await apiSetHeaderButtonHidden(id, hidden)),
+    })
+  }, [])
 
   const hideButton = useCallback((id: string) => setHidden(id, true), [setHidden])
   const unhideButton = useCallback((id: string) => setHidden(id, false), [setHidden])
 
-  const deleteButton = useCallback(
-    async (id: string): Promise<DeleteHeaderButtonResult> => {
-      // A button that never reached the server (device-made id, or no backend) has nothing to check there.
-      if (supabaseConfigured && isUuid(id)) {
-        const result = await apiDeleteHeaderButton(id)
-        if (!result.ok) return result
-      }
-      commit(all.filter((button) => button.id !== id))
-      return { ok: true }
-    },
+  const deleteButton = useCallback(async (id: string): Promise<DeleteHeaderButtonResult> => {
+    // A button that never reached the server (device-made id, or no backend) has nothing to check there.
+    if (supabaseConfigured && isUuid(id)) {
+      const result = await apiDeleteHeaderButton(id)
+      if (!result.ok) return result
+    }
+    setAll((prev) => prev.filter((b) => b.id !== id))
+    return { ok: true }
+  }, [])
+
+  const reorder = useCallback((orderedIds: string[]): void => {
+    const orderIndex = new Map(orderedIds.map((id, index) => [id, index]))
+    const apply = () => setAll((prev) => prev.map((b) => (orderIndex.has(b.id) ? { ...b, sortOrder: orderIndex.get(b.id)! } : b)))
+    if (!supabaseConfigured) {
+      apply()
+      return
+    }
+    const before = allRef.current
+    void serverWrite({
+      failure: 'Couldn’t save the new header button order.',
+      label: `Reorder header buttons: ${orderedIds.map((id) => before.find((b) => b.id === id)?.label ?? id).join(', ')}`,
+      key: 'headerButton:order',
+      apply,
+      rollback: restorePlaces(before),
+      run: async () => fromBoolean(await apiReorderHeaderButtons(orderedIds)),
+    })
+  }, [])
+
+  const arrange = useCallback((layout: HeaderButtonLayout): void => {
+    const apply = () => setAll((prev) => applyLayout(prev, layout))
+    if (!supabaseConfigured) {
+      apply()
+      return
+    }
+    void serverWrite({
+      failure: 'Couldn’t move the header buttons.',
+      label: 'Rearrange header buttons',
+      key: 'headerButton:order',
+      apply,
+      rollback: restorePlaces(allRef.current),
+      run: async () => fromBoolean(await apiArrangeHeaderButtons(serverLayoutOf(layout))),
+    })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [all],
-  )
+  }, [])
 
-  const reorder = useCallback(
-    (orderedIds: string[]): void => {
-      const orderIndex = new Map(orderedIds.map((id, index) => [id, index]))
-      const next = all.map((button) =>
-        orderIndex.has(button.id) ? { ...button, sortOrder: orderIndex.get(button.id)! } : button,
-      )
-      commit(next)
-      if (supabaseConfigured) {
-        void writeThrough({
-          action: 'headerButton.reorder',
-          entity: 'headerButton',
-          recordId: 'order',
-          op: 'save',
-          args: [orderedIds],
-          label: `Reorder header buttons: ${orderedIds.map((id) => all.find((button) => button.id === id)?.label ?? id).join(', ')}`,
-          coalesce: true,
-        }).then((out) => {
-          if (out.status !== 'ok') setError('Saved on this device — will sync once you’re back online.')
-        })
-      }
-    },
-    [all],
-  )
-
-  const arrange = useCallback(
-    (layout: HeaderButtonLayout): void => {
-      commit(applyLayout(all, layout))
-      queueArrange(layout, 'Rearrange header buttons')
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [all],
-  )
-
-  const addGroup = useCallback(
-    (name: string, tileCard?: number | null): HeaderButtonGroup => {
-      const tile = tileCard ?? null
-      const created: HeaderButtonGroup = {
-        id: generateId(),
-        name: name.trim(),
-        sortOrder: groups.filter((g) => groupTileCard(g) === tile).reduce((max, g) => Math.max(max, g.sortOrder), -1) + 1,
-        tileCard: tile,
-      }
-      commitGroups([...groups, created])
-      if (supabaseConfigured) {
-        void writeThrough({
-          action: 'headerButtonGroup.create',
-          entity: 'headerButtonGroup',
-          recordId: created.id,
-          op: 'save',
-          args: [created.id, created.name, tile],
-          label: `Add category “${created.name}”`,
-        }).then((out) => {
-          if (out.status !== 'ok') setError('Saved on this device — will sync once you’re back online.')
-        })
-      }
+  const addGroup = useCallback((name: string, tileCard?: number | null): HeaderButtonGroup => {
+    const tile = tileCard ?? null
+    const created: HeaderButtonGroup = {
+      id: generateId(),
+      name: name.trim(),
+      sortOrder: groupsRef.current.filter((g) => groupTileCard(g) === tile).reduce((max, g) => Math.max(max, g.sortOrder), -1) + 1,
+      tileCard: tile,
+    }
+    if (!supabaseConfigured) {
+      setGroups((prev) => [...prev, created])
       return created
-    },
-    [groups],
-  )
+    }
+    void serverWrite({
+      failure: `Couldn’t add category “${created.name}”.`,
+      label: `Add category “${created.name}”`,
+      key: `headerButtonGroup:${created.id}`,
+      apply: () => setGroups((prev) => (prev.some((g) => g.id === created.id) ? prev : [...prev, created])),
+      rollback: () => setGroups((prev) => prev.filter((g) => g.id !== created.id)),
+      run: async () => fromRejectable(await apiCreateHeaderButtonGroup(created.id, created.name, tile)),
+    })
+    return created
+  }, [])
 
-  const renameGroup = useCallback(
-    (id: string, name: string): void => {
-      const trimmed = name.trim()
-      commitGroups(groups.map((g) => (g.id === id ? { ...g, name: trimmed } : g)))
-      if (supabaseConfigured) {
-        void writeThrough({
-          action: 'headerButtonGroup.rename',
-          entity: 'headerButtonGroup',
-          recordId: id,
-          op: 'save',
-          args: [id, trimmed],
-          label: `Rename category “${trimmed}”`,
-          coalesce: true,
-        }).then((out) => {
-          if (out.status !== 'ok') setError('Saved on this device — will sync once you’re back online.')
-        })
-      }
-    },
-    [groups],
-  )
+  const renameGroup = useCallback((id: string, name: string): void => {
+    const trimmed = name.trim()
+    const apply = () => setGroups((prev) => prev.map((g) => (g.id === id ? { ...g, name: trimmed } : g)))
+    if (!supabaseConfigured) {
+      apply()
+      return
+    }
+    const previous = groupsRef.current.find((g) => g.id === id)?.name
+    void serverWrite({
+      failure: `Couldn’t rename category “${previous ?? trimmed}” to “${trimmed}”.`,
+      label: `Rename category “${trimmed}”`,
+      key: `headerButtonGroup:${id}`,
+      apply,
+      rollback: () => {
+        if (previous !== undefined) setGroups((prev) => prev.map((g) => (g.id === id ? { ...g, name: previous } : g)))
+      },
+      run: async () => fromRejectable(await apiRenameHeaderButtonGroup(id, trimmed)),
+    })
+  }, [])
 
-  const deleteGroup = useCallback(
-    (id: string, moveToId?: string): void => {
-      const gone = groups.find((g) => g.id === id)
-      if (!gone) return
-      // Buttons only ever move to a category of the same place (the header, or the same tile).
-      const remaining = sortGroups(groups.filter((g) => g.id !== id && groupTileCard(g) === groupTileCard(gone)))
-      const target = remaining.find((g) => g.id === moveToId) ?? remaining[0]
-      if (!target) return
-      const name = groups.find((g) => g.id === id)?.name ?? 'a category'
-      commit(reassignGroup(all, id, target.id))
-      commitGroups(groups.filter((g) => g.id !== id))
-      if (supabaseConfigured) {
-        void writeThrough({
-          action: 'headerButtonGroup.delete',
-          entity: 'headerButtonGroup',
-          recordId: id,
-          op: 'delete',
-          args: [id, target.id],
-          label: `Delete category “${name}”`,
-        }).then((out) => {
-          if (out.status !== 'ok') setError('Saved on this device — will sync once you’re back online.')
-        })
-      }
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [all, groups],
-  )
+  const deleteGroup = useCallback((id: string, moveToId?: string): void => {
+    const groupsBefore = groupsRef.current
+    const gone = groupsBefore.find((g) => g.id === id)
+    if (!gone) return
+    // Buttons only ever move to a category of the same place (the header, or the same tile).
+    const remaining = sortGroups(groupsBefore.filter((g) => g.id !== id && groupTileCard(g) === groupTileCard(gone)))
+    const target = remaining.find((g) => g.id === moveToId) ?? remaining[0]
+    if (!target) return
+    const apply = () => {
+      setAll((prev) => reassignGroup(prev, id, target.id))
+      setGroups((prev) => prev.filter((g) => g.id !== id))
+    }
+    if (!supabaseConfigured) {
+      apply()
+      return
+    }
+    const restoreButtons = restorePlaces(allRef.current)
+    void serverWrite({
+      failure: `Couldn’t delete category “${gone.name}”.`,
+      label: `Delete category “${gone.name}”`,
+      key: `headerButtonGroup:${id}`,
+      apply,
+      rollback: () => {
+        restoreButtons()
+        setGroups((prev) => (prev.some((g) => g.id === id) ? prev : [...prev, gone]))
+      },
+      run: async () => fromBoolean(await apiDeleteHeaderButtonGroup(id, target.id)),
+    })
+  }, [])
 
-  const reorderGroups = useCallback(
-    (orderedIds: string[]): void => {
-      const orderIndex = new Map(orderedIds.map((id, index) => [id, index]))
-      commitGroups(groups.map((g) => (orderIndex.has(g.id) ? { ...g, sortOrder: orderIndex.get(g.id)! } : g)))
-      if (supabaseConfigured) {
-        void writeThrough({
-          action: 'headerButtonGroup.reorder',
-          entity: 'headerButtonGroup',
-          recordId: 'order',
-          op: 'save',
-          args: [orderedIds.filter(isUuid)],
-          label: 'Reorder header categories',
-          coalesce: true,
-        }).then((out) => {
-          if (out.status !== 'ok') setError('Saved on this device — will sync once you’re back online.')
-        })
-      }
-    },
-    [groups],
-  )
+  const reorderGroups = useCallback((orderedIds: string[]): void => {
+    const orderIndex = new Map(orderedIds.map((id, index) => [id, index]))
+    const apply = () => setGroups((prev) => prev.map((g) => (orderIndex.has(g.id) ? { ...g, sortOrder: orderIndex.get(g.id)! } : g)))
+    if (!supabaseConfigured) {
+      apply()
+      return
+    }
+    const previousOrder = new Map(groupsRef.current.map((g) => [g.id, g.sortOrder]))
+    void serverWrite({
+      failure: 'Couldn’t save the new category order.',
+      label: 'Reorder header categories',
+      key: 'headerButtonGroup:order',
+      apply,
+      rollback: () => setGroups((prev) => prev.map((g) => (previousOrder.has(g.id) ? { ...g, sortOrder: previousOrder.get(g.id)! } : g))),
+      run: async () => fromBoolean(await apiReorderHeaderButtonGroups(orderedIds.filter(isUuid))),
+    })
+  }, [])
 
   // A button on a State Tile belongs to that tile, never to the header.
   const { visible: rawVisible, hidden: rawHidden } = partitionHeaderButtons(all.filter((b) => buttonTileCard(b) === null))
@@ -606,6 +566,7 @@ export function useHeaderButtons(): UseHeaderButtonsResult {
     groups: headerGroups,
     status,
     error,
+    clearError: () => setError(null),
     notice,
     addButton: addButtonSynced,
     updateButton: updateButtonSynced,
@@ -618,5 +579,6 @@ export function useHeaderButtons(): UseHeaderButtonsResult {
     renameGroup,
     deleteGroup,
     reorderGroups,
+    reload,
   }
 }

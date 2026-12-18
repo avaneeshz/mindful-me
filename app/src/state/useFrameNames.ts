@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { apiListFrameNames, apiSetFrameName } from '@/api/frameNames'
 import { normalizeFrameName, parseFrameNames, type FrameNames } from '@/domain/frameNames'
 import { readStoredJSON, writeStoredJSON } from '@/lib/storage'
 import { supabaseConfigured } from '@/lib/supabaseClient'
 import { useAccountOwner } from '@/state/useAccountOwner'
+import { fromBoolean, serverWrite } from './serverWrite'
 
+/** The no-backend preview's on-device names. */
 const cacheKey = (owner: string) => `mindful-me:frame-names:${owner}`
-/** Renames the server hasn't confirmed yet (frame -> name, `null` = back to default), per account. */
+/** Renames an older version of the app left unsent on this device (frame -> name, `null` = default). Only ever emptied now. */
 const outboxKey = (owner: string) => `mindful-me:frame-names:outbox:${owner}`
 
 function loadOutbox(owner: string): Record<string, string | null> {
@@ -30,35 +32,43 @@ async function flushOutbox(owner: string): Promise<void> {
 export interface UseFrameNamesResult {
   /** Names the user gave frames; a frame with no entry shows its default. */
   names: FrameNames
-  /** Renames a frame. Local first (rule 6); an empty name restores the default. */
+  /** Renames a frame. Sent straight to the server; an empty name restores the default. */
   rename: (frame: number, rawName: string) => void
 }
 
-/** The user's frame names: instant from the device cache, then settled with the server. */
+/**
+ * The user's frame names, read from the server. A rename shows at once and
+ * is sent straight away; if the server doesn't confirm it, the old name comes
+ * back and an on-screen notice says so. Nothing is stored on the device while
+ * signed in (the no-backend preview keeps its names on the device). Renames
+ * an older version left in this device's outbox are sent once before the
+ * first read, so none is lost in the move.
+ */
 export function useFrameNames(): UseFrameNamesResult {
   const owner = useAccountOwner()
-  const [names, setNames] = useState<FrameNames>(() => (owner ? parseFrameNames(readStoredJSON(cacheKey(owner))) : {}))
+  const serverMode = supabaseConfigured && owner !== null && owner !== 'local'
+  const [names, setNames] = useState<FrameNames>(() =>
+    owner && !(supabaseConfigured && owner !== 'local') ? parseFrameNames(readStoredJSON(cacheKey(owner))) : {},
+  )
+  const namesRef = useRef(names)
+  namesRef.current = names
 
   useEffect(() => {
     if (!owner) {
       setNames({})
       return
     }
-    setNames(parseFrameNames(readStoredJSON(cacheKey(owner))))
-    if (!supabaseConfigured || owner === 'local') return
+    if (!supabaseConfigured || owner === 'local') {
+      setNames(parseFrameNames(readStoredJSON(cacheKey(owner))))
+      return
+    }
+    setNames({})
     let cancelled = false
     void (async () => {
       await flushOutbox(owner)
       const server = await apiListFrameNames()
       if (cancelled || server === null) return
-      const merged: Record<number, string> = { ...server }
-      // A rename still waiting to reach the server must not flicker back to the old value.
-      for (const [key, name] of Object.entries(loadOutbox(owner))) {
-        if (name === null) delete merged[Number(key)]
-        else merged[Number(key)] = name
-      }
-      writeStoredJSON(cacheKey(owner), merged)
-      setNames(merged)
+      setNames({ ...server })
     })()
     return () => {
       cancelled = true
@@ -69,18 +79,34 @@ export function useFrameNames(): UseFrameNamesResult {
     (frame: number, rawName: string) => {
       if (!owner) return
       const name = normalizeFrameName(rawName)
-      setNames((current) => {
-        const next: Partial<Record<number, string>> = { ...current }
-        if (name === null) delete next[frame]
-        else next[frame] = name
-        writeStoredJSON(cacheKey(owner), next)
-        return next
+      const put = (value: string | null | undefined) =>
+        setNames((current) => {
+          const next: Partial<Record<number, string>> = { ...current }
+          if (value === null || value === undefined) delete next[frame]
+          else next[frame] = value
+          return next
+        })
+      if (!serverMode) {
+        setNames((current) => {
+          const next: Partial<Record<number, string>> = { ...current }
+          if (name === null) delete next[frame]
+          else next[frame] = name
+          writeStoredJSON(cacheKey(owner), next)
+          return next
+        })
+        return
+      }
+      const before = namesRef.current[frame]
+      void serverWrite({
+        failure: name === null ? `Couldn’t reset the name of Frame ${frame}.` : `Couldn’t rename Frame ${frame} to “${name}”.`,
+        label: name === null ? `Reset the name of Frame ${frame}` : `Rename Frame ${frame} to “${name}”`,
+        key: `frameName:${frame}`,
+        apply: () => put(name),
+        rollback: () => put(before),
+        run: async () => fromBoolean(await apiSetFrameName(frame, name)),
       })
-      if (!supabaseConfigured || owner === 'local') return
-      setOutbox(owner, frame, name)
-      void flushOutbox(owner)
     },
-    [owner],
+    [owner, serverMode],
   )
 
   return { names, rename }
