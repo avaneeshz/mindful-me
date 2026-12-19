@@ -1,7 +1,9 @@
-import { useState } from 'react'
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Loader2, Plus, Trash2 } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Loader2, Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
+import { DragHandle } from '@/components/ui/DragHandle'
+import { useListReorder, type ListReorder } from '@/components/ui/useListReorder'
 import { fieldClass } from '@/components/ui/formField'
 import { cn } from '@/lib/utils'
 
@@ -17,8 +19,6 @@ export interface EditableItem {
 interface Props {
   items: EditableItem[]
   noun: string
-  /** Moving "earlier/later" for left-to-right lists (stages), "up/down" otherwise. */
-  horizontal?: boolean
   maxLength: number
   busyKeys: ReadonlySet<string>
   /** Prefix the hook uses for per-item busy keys, e.g. `stage` -> `stage:<id>`. */
@@ -29,15 +29,32 @@ interface Props {
   onAdd: (name: string) => Promise<boolean>
   onRename: (id: string, name: string) => Promise<boolean>
   onDelete: (id: string) => Promise<boolean>
-  onMove: (id: string, delta: -1 | 1) => void
+  /** Every item's id in the new order, after a row was dragged by its grip (or moved with the arrow keys). */
+  onReorder: (orderedIds: string[]) => void
 }
 
 export function EditableList(props: Props) {
-  const { items, noun, horizontal, busyKeys, busyPrefix, addBusyKey, orderBusyKey, onAdd } = props
+  const { items, noun, busyKeys, busyPrefix, addBusyKey, orderBusyKey, onAdd, onReorder } = props
   const [newName, setNewName] = useState('')
   const [toDelete, setToDelete] = useState<EditableItem | null>(null)
   const adding = busyKeys.has(addBusyKey)
   const reordering = busyKeys.has(orderBusyKey)
+  // Every save waits for the server, so hold the dropped order on screen until its answer lands
+  // (a failure then shows the server's order again, with a notice).
+  const [held, setHeld] = useState<string[] | null>(null)
+  useEffect(() => {
+    if (!reordering) setHeld(null)
+  }, [reordering])
+  const list = useListReorder({
+    ids: held ?? items.map((item) => item.id),
+    enabled: !reordering,
+    onReorder: (orderedIds) => {
+      setHeld(orderedIds)
+      onReorder(orderedIds)
+    },
+  })
+  const byId = new Map(items.map((item) => [item.id, item]))
+  const shown = list.order.flatMap((id) => byId.get(id) ?? [])
 
   async function add() {
     const name = newName.trim()
@@ -49,16 +66,14 @@ export function EditableList(props: Props) {
     <div className="flex flex-col gap-sm">
       {items.length === 0 ? <p className="text-body text-ink-dim">No {noun}s yet.</p> : null}
       <ol className="flex flex-col gap-sm">
-        {items.map((item, index) => (
+        {shown.map((item) => (
           <Row
             key={item.id}
             {...props}
             item={item}
-            first={index === 0}
-            last={index === items.length - 1}
+            list={items.length > 1 ? list : null}
             busy={busyKeys.has(`${busyPrefix}:${item.id}`)}
             reordering={reordering}
-            horizontal={horizontal}
             onAskDelete={() => setToDelete(item)}
           />
         ))}
@@ -101,8 +116,8 @@ export function EditableList(props: Props) {
 }
 
 function Row({
-  item, first, last, busy, reordering, horizontal, noun, maxLength, onRename, onMove, onAskDelete,
-}: Props & { item: EditableItem; first: boolean; last: boolean; busy: boolean; reordering: boolean; onAskDelete: () => void }) {
+  item, list, busy, reordering, noun, maxLength, onRename, onAskDelete,
+}: Props & { item: EditableItem; list: ListReorder | null; busy: boolean; reordering: boolean; onAskDelete: () => void }) {
   const [draft, setDraft] = useState(item.name)
   const [seen, setSeen] = useState(item.name)
   // Follow the server's name when it changes (after a save or a reload).
@@ -118,11 +133,18 @@ function Row({
     if (!(await onRename(item.id, name))) setDraft(item.name)
   }
 
-  const [back, forward] = horizontal ? ['left', 'right'] : ['up', 'down']
+  const moving = list?.rowProps(item.id)
   const iconBtn =
     'flex size-[36px] shrink-0 items-center justify-center rounded-sm text-ink-dim hover:bg-ink/10 hover:text-ink disabled:opacity-30 disabled:hover:bg-transparent'
   return (
-    <li className={cn('flex items-center gap-sm', busy && 'opacity-60')} aria-busy={busy}>
+    <li
+      ref={moving?.ref}
+      style={moving?.style}
+      data-dragging={moving?.['data-dragging']}
+      className={cn('flex items-center gap-sm rounded-sm', busy && 'opacity-60', list?.draggingId === item.id && 'bg-surface shadow-elevation-2')}
+      aria-busy={busy}
+    >
+      {list && <DragHandle label={item.name} handle={list.handleProps(item.id)} disabled={busy || reordering} className="size-[36px]" />}
       <input
         aria-label={`${noun} name`}
         value={draft}
@@ -137,12 +159,6 @@ function Row({
         className={fieldClass}
       />
       {item.meta ? <span className="w-[130px] shrink-0 text-right text-caption text-ink-dim mobile:hidden">{item.meta}</span> : null}
-      <button type="button" className={iconBtn} disabled={first || reordering || busy} aria-label={`Move ${item.name} ${back}`} onClick={() => onMove(item.id, -1)}>
-        {horizontal ? <ChevronLeft aria-hidden="true" className="size-[16px]" /> : <ArrowUp aria-hidden="true" className="size-[16px]" />}
-      </button>
-      <button type="button" className={iconBtn} disabled={last || reordering || busy} aria-label={`Move ${item.name} ${forward}`} onClick={() => onMove(item.id, 1)}>
-        {horizontal ? <ChevronRight aria-hidden="true" className="size-[16px]" /> : <ArrowDown aria-hidden="true" className="size-[16px]" />}
-      </button>
       <button
         type="button"
         className={iconBtn}

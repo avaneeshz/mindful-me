@@ -12,6 +12,7 @@ import { AddCategoryControl, AddHeaderButtonChip, CategoryHeading, EditModeToggl
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { HiddenInSettingsLink } from '@/components/settings/HiddenItemsPanel'
 import { REORDER_ITEM_ATTR, useSelectableReorder } from '@/components/ui/useSelectableReorder'
+import { useListReorder } from '@/components/ui/useListReorder'
 import { useEditMode } from '@/state/EditModeContext'
 import { useReflectionCards } from '@/state/useReflectionCards'
 import { useSharedHeaderButtons } from '@/state/HeaderButtonsContext'
@@ -48,7 +49,7 @@ export function ReflectionSection({ editMode = false }: { editMode?: boolean }) 
     addGroup,
     renameGroup,
     deleteGroup,
-    moveGroup,
+    reorderGroups,
     hideCard,
     canAddCard,
     reload: reloadCards,
@@ -77,14 +78,21 @@ export function ReflectionSection({ editMode = false }: { editMode?: boolean }) 
 
   // Edit mode: tap a tile to select it (it wobbles), tap more in the same category to add
   // them, then drag — the selection travels together, within a category or into another.
-  // A press that doesn't move only selects; the pencil opens the editor, and the editor
-  // also has Category and Move earlier / later, so dragging is never the only way.
+  // A press that doesn't move only selects; the pencil opens the editor, whose Category
+  // picker moves a tile to another category by tapping.
   const { lanes, selectedIds, draggingId, draggingIds, itemProps, laneRef, isSelected, wobbles, toggleSelected } = useSelectableReorder({
     lanes: rows.map((row) => ({ groupId: row.group.id, buttonIds: row.cards.map(String) })),
     enabled: editMode,
     onCommit: (layout) => report(arrange(layout)),
   })
   const categoryGroups = asCategoryGroups(groups)
+  // A whole category moves by dragging the grip on its heading (or the arrow keys on that grip).
+  const categories = useListReorder({
+    ids: rows.map((row) => row.group.id),
+    enabled: editMode,
+    onReorder: (orderedIds) => report(reorderGroups(orderedIds)),
+  })
+  const rowById = new Map(rows.map((row) => [row.group.id, row]))
   // Long press or right-click on a tile opens its menu: Copy (the whole selection when the tile is part of it),
   // and Paste into the tile's category.
   const { menuId, setMenuId, startPress, movePress, cancelPress, openOnContextMenu } = useLongPressMenu<number>({
@@ -150,28 +158,35 @@ export function ReflectionSection({ editMode = false }: { editMode?: boolean }) 
       )}
 
       <div className="mt-xl flex flex-col mobile:mt-lg">
-        {rows.map((row, index) => {
+        {categories.order.flatMap((groupId) => rowById.get(groupId) ?? []).map((row, index) => {
           const ids = lanes.find((lane) => lane.groupId === row.group.id)?.buttonIds ?? []
           if (ids.length === 0 && !editMode) return null
           const headingId = `${idBase}-${row.group.id}`
+          const category = categoryGroups.find((g) => g.id === row.group.id)!
+          const moving = categories.rowProps(row.group.id)
           return (
             <section
               key={row.group.id}
+              ref={moving.ref}
+              style={moving.style}
+              data-dragging={moving['data-dragging']}
               aria-labelledby={showHeadings ? headingId : 'reflection-heading'}
-              className="flex flex-col gap-sm border-t border-line-soft py-md first:border-t-0 first:pt-0 last:pb-0"
+              className={cn(
+                'flex flex-col gap-sm border-t border-line-soft py-md first:border-t-0 first:pt-0 last:pb-0',
+                categories.draggingId === row.group.id && 'rounded-md border-t-0 bg-surface shadow-elevation-2',
+              )}
             >
               {showHeadings && (
                 <CategoryHeading
-                  group={categoryGroups[index]!}
+                  group={category}
                   groups={categoryGroups}
                   buttonCount={row.group.cards.length}
-                  index={index}
                   count={rows.length}
                   editMode={editMode}
                   headingId={headingId}
+                  handle={categories.handleProps(row.group.id)}
                   noun="tile"
                   onRename={(name) => report(renameGroup(row.group.id, name))}
-                  onMove={(direction) => report(moveGroup(row.group.id, direction))}
                   onDelete={() => report(deleteGroup(row.group.id))}
                 />
               )}

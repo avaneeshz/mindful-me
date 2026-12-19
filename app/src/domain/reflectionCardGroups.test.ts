@@ -10,6 +10,7 @@ import {
   flattenCardGroups,
   moveCardGroup,
   moveCardToGroup,
+  reorderCardGroups,
   normalizeCardGroups,
   renameCardGroup,
 } from '@/domain/reflectionCardGroups'
@@ -93,6 +94,11 @@ describe('category edits', () => {
     expect(renameCardGroup(added, 'c', 'Bright')[2]!.name).toBe('Bright')
     expect(moveCardGroup(added, 'c', -1).map((g) => g.id)).toEqual(['a', 'c', 'b'])
     expect(moveCardGroup(added, 'a', -1).map((g) => g.id)).toEqual(['a', 'b', 'c'])
+    // A drag drops a category at any place, keeping its tiles.
+    expect(reorderCardGroups(added, ['c', 'a', 'b']).map((g) => g.id)).toEqual(['c', 'a', 'b'])
+    expect(reorderCardGroups(added, ['c', 'a', 'b'])[1]).toEqual(added[0])
+    // Unknown ids are ignored; a category left out keeps its place after the others.
+    expect(reorderCardGroups(added, ['b', 'zz']).map((g) => g.id)).toEqual(['b', 'a', 'c'])
   })
 
   it('deleting a category moves its tiles to the target and never deletes tiles', () => {

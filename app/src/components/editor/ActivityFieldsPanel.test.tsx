@@ -77,11 +77,16 @@ describe('ActivityFieldsPanel', () => {
     expect(html).toContain('aria-label="Edit options for Activity quality"')
   })
 
-  it('offers a tap alternative to ordering: move up and down, disabled at the ends', () => {
+  it('orders fields by a drag grip (also moved with the arrow keys), with no up / down buttons', () => {
     const html = render('run', data([field({ id: 'a', label: 'A' }), field({ id: 'b', label: 'B', sortOrder: 1 })]))
-    expect(html).toMatch(/aria-label="Move A up"[^>]*disabled=""/)
-    expect(html).not.toMatch(/aria-label="Move A down"[^>]*disabled=""/)
-    expect(html).toMatch(/aria-label="Move B down"[^>]*disabled=""/)
+    expect(html).toContain('aria-label="Reorder A. Drag, or use the arrow keys."')
+    expect(html).toContain('aria-label="Reorder B. Drag, or use the arrow keys."')
+    expect(html).not.toMatch(/aria-label="Move [AB] (up|down)"/)
+  })
+
+  it('shows no grip when there is only one field to order', () => {
+    const html = render('run', data([field({ id: 'a', label: 'A' })]))
+    expect(html).not.toContain('aria-label="Reorder A')
   })
 
   it('keeps hidden fields out of the list and offers a way to restore them', () => {

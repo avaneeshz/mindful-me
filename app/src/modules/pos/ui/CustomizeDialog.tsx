@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { fieldClass, labelClass } from '@/components/ui/formField'
 import { cn } from '@/lib/utils'
 import type { PosBoardApi } from '../data/usePosBoard'
-import { moveId, sortedCategories, sortedWorkTypes, stagesOf } from '../domain/board'
+import { sortedCategories, sortedWorkTypes, stagesOf } from '../domain/board'
 import { cleanFieldLabels, DEFAULT_FIELD_LABELS, DEFAULT_TICKET_PREFIX, isValidPrefix, LABEL_MAX } from '../domain/labels'
 import { FIELD_KEYS, type FieldKey, type PosBoardData } from '../domain/types'
 import { EditableList, type EditableItem } from './EditableList'
@@ -92,10 +92,7 @@ function BoardTab({ data, board }: { data: PosBoardData; board: PosBoardApi }) {
           onAdd={board.addCategory}
           onRename={board.renameCategory}
           onDelete={board.removeCategory}
-          onMove={(id, delta) => {
-            const ids = moveId(categories.map((c) => c.id), id, delta)
-            void board.reorderCategories(ids)
-          }}
+          onReorder={(ids) => void board.reorderCategories(ids)}
         />
       </section>
 
@@ -113,11 +110,10 @@ function BoardTab({ data, board }: { data: PosBoardData; board: PosBoardApi }) {
         return (
           <section key={category.id} aria-labelledby={`pos-stages-${category.id}`}>
             <h3 id={`pos-stages-${category.id}`} className="mb-xs text-brand font-semibold text-ink">Stages in {category.name}</h3>
-            <p className="mb-md text-caption text-ink-dim">Left to right on the board. Use one stage or as many as you like.</p>
+            <p className="mb-md text-caption text-ink-dim">Left to right on the board, in this order. Use one stage or as many as you like.</p>
             <EditableList
               items={stageItems}
               noun="stage"
-              horizontal
               maxLength={60}
               busyKeys={board.pending}
               busyPrefix="stage"
@@ -127,7 +123,7 @@ function BoardTab({ data, board }: { data: PosBoardData; board: PosBoardApi }) {
               onAdd={(name) => board.addStage(category.id, name)}
               onRename={board.renameStage}
               onDelete={board.removeStage}
-              onMove={(id, delta) => void board.reorderStages(category.id, moveId(stages.map((s) => s.id), id, delta))}
+              onReorder={(ids) => void board.reorderStages(category.id, ids)}
             />
           </section>
         )
@@ -162,7 +158,7 @@ function TypesTab({ data, board }: { data: PosBoardData; board: PosBoardApi }) {
         onAdd={board.addWorkType}
         onRename={board.renameWorkType}
         onDelete={board.removeWorkType}
-        onMove={(id, delta) => void board.reorderWorkTypes(moveId(types.map((t) => t.id), id, delta))}
+        onReorder={(ids) => void board.reorderWorkTypes(ids)}
       />
     </section>
   )

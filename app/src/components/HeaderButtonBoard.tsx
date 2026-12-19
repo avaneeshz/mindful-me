@@ -8,6 +8,7 @@ import { AddCategoryControl, AddHeaderButtonChip, CategoryHeading, EditModeContr
 import { layoutFromRows, type HeaderButtonConfig, type HeaderButtonGroup, type HeaderButtonLayout } from '@/domain/headerButtons'
 import type { DragGhost } from '@/components/ui/usePointerReorder'
 import { REORDER_ITEM_ATTR, useSelectableReorder } from '@/components/ui/useSelectableReorder'
+import { useListReorder } from '@/components/ui/useListReorder'
 import { StructureTransferBar } from '@/components/StructureTransferBar'
 import type { UseStructureTransferResult } from '@/state/useStructureTransfer'
 import { cn } from '@/lib/utils'
@@ -17,8 +18,8 @@ import { cn } from '@/lib/utils'
  * In Edit mode each button is locked (a tap shows "Finish editing to log"
  * instead of logging) and can be dragged — mouse on PC, finger on iPad — to a
  * new spot, in its own category or any other. The same moves are available by
- * tapping: a button's Edit form has a Category picker, and each category
- * heading has move up / down.
+ * tapping: a button's Edit form has a Category picker. A whole category is
+ * moved by dragging the grip on its heading (or the arrow keys on that grip).
  */
 export function HeaderButtonBoard({
   rows,
@@ -31,7 +32,7 @@ export function HeaderButtonBoard({
   onAddGroup,
   onRenameGroup,
   onDeleteGroup,
-  onMoveGroup,
+  onReorderGroups,
   renderButton,
   transfer,
   tileCard = null,
@@ -46,7 +47,8 @@ export function HeaderButtonBoard({
   onAddGroup: (name: string) => void
   onRenameGroup: (id: string, name: string) => void
   onDeleteGroup: (id: string) => void
-  onMoveGroup: (group: HeaderButtonGroup, direction: -1 | 1) => void
+  /** Every category's id, in the new order, after a category was dragged. */
+  onReorderGroups: (orderedIds: string[]) => void
   renderButton: (button: HeaderButtonConfig) => ReactNode
   /** Copy / paste of the selected buttons (Edit mode). Omitted: no copy and paste. */
   transfer?: UseStructureTransferResult
@@ -54,6 +56,8 @@ export function HeaderButtonBoard({
   tileCard?: number | null
 }) {
   const idBase = useId()
+  const categories = useListReorder({ ids: rows.map((row) => row.group.id), enabled: editMode, onReorder: onReorderGroups })
+  const rowById = new Map(rows.map((row) => [row.group.id, row]))
   const byId = new Map(rows.flatMap((row) => row.buttons).map((b) => [b.id, b]))
   // Tapping a button selects it; tapping more buttons in the SAME category adds
   // them (tap a selected one again to drop it from the selection). Dragging any
@@ -123,26 +127,32 @@ export function HeaderButtonBoard({
           />
         </div>
       )}
-      {rows.map((row, index) => {
+      {categories.order.flatMap((groupId) => rowById.get(groupId) ?? []).map((row, index) => {
         const ids = lanes.find((lane) => lane.groupId === row.group.id)?.buttonIds ?? []
         if (ids.length === 0 && !editMode) return null
         const headingId = `${idBase}-${row.group.id}`
+        const moving = categories.rowProps(row.group.id)
         return (
           <section
             key={row.group.id}
+            ref={moving.ref}
+            style={moving.style}
+            data-dragging={moving['data-dragging']}
             aria-labelledby={headingId}
-            className="flex flex-col gap-sm border-t border-line-soft py-sm first:border-t-0 first:pt-0 last:pb-0"
+            className={cn(
+              'flex flex-col gap-sm border-t border-line-soft py-sm first:border-t-0 first:pt-0 last:pb-0',
+              categories.draggingId === row.group.id && 'rounded-md border-t-0 bg-surface shadow-elevation-2',
+            )}
           >
             <CategoryHeading
               group={row.group}
               groups={groups}
               buttonCount={row.buttons.length}
-              index={index}
               count={rows.length}
               editMode={editMode}
               headingId={headingId}
+              handle={categories.handleProps(row.group.id)}
               onRename={(name) => onRenameGroup(row.group.id, name)}
-              onMove={(direction) => onMoveGroup(row.group, direction)}
               onDelete={() => onDeleteGroup(row.group.id)}
             />
             <div

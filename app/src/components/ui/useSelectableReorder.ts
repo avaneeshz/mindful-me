@@ -22,8 +22,8 @@ export interface SelectableReorder extends PointerReorder {
  * the drop, and clears on a press outside the items, on Escape, and when edit
  * mode ends.
  *
- * Every drag has a tap equivalent in the caller (a category picker, move
- * up / down) — dragging is the fast way, never the only one.
+ * Dragging works with a finger as well as a mouse; moving an item to another
+ * category can also be done by tapping, with the caller's category picker.
  */
 export function useSelectableReorder({
   lanes,

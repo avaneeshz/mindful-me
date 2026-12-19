@@ -1,9 +1,11 @@
 import { useState, type ReactNode } from 'react'
-import { ChevronDown, ChevronUp, Pencil, Trash2 } from 'lucide-react'
+import { Pencil, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { fieldClass } from '@/components/ui/formField'
 import { type ActivityRow } from '@/domain/pickerHierarchy'
 import { colorTintStyle } from '@/components/ui/colorStyles'
+import { DragHandle } from '@/components/ui/DragHandle'
+import { useListReorder } from '@/components/ui/useListReorder'
 import { cn } from '@/lib/utils'
 
 export function RowIconButton({
@@ -37,8 +39,8 @@ export function RowIconButton({
 
 /**
  * Editable sibling list shared by a tile's activities and an activity's
- * subtypes — same rows, same controls, one component. Reorder is up/down
- * buttons (the tap equivalent any drag would need); the pencil opens that
+ * subtypes — same rows, same controls, one component. Reorder by dragging a
+ * row's grip (or focusing it and using the arrow keys); the pencil opens that
  * row's own editor.
  */
 export function EditableActivityList({
@@ -47,7 +49,7 @@ export function EditableActivityList({
   colorFor,
   emptyText,
   onOpen,
-  onMove,
+  onReorder,
   onHide,
 }: {
   rows: ActivityRow[]
@@ -56,32 +58,39 @@ export function EditableActivityList({
   colorFor?: (row: ActivityRow) => string | null
   emptyText: string
   onOpen: (id: string) => void
-  onMove: (id: string, direction: -1 | 1) => void
+  /** The rows' ids in their new order, after a drag or an arrow-key move. */
+  onReorder: (orderedIds: string[]) => void
   onHide: (id: string) => void
 }) {
+  const list = useListReorder({ ids: rows.map((r) => r.id), onReorder })
   if (rows.length === 0) return <p className="text-caption text-ink-dim">{emptyText}</p>
+  const byId = new Map(rows.map((r) => [r.id, r]))
   return (
     <ul className="flex flex-col gap-xs">
-      {rows.map((row, index) => {
+      {list.order.map((id) => {
+        const row = byId.get(id)
+        if (!row) return null
         const sub = subtitle?.(row)
+        const moving = list.rowProps(row.id)
         return (
           <li
             key={row.id}
-            className="flex items-center gap-xs rounded-md border border-line-soft bg-bg py-xs pl-md pr-xs"
-            style={colorTintStyle(colorFor?.(row) ?? null)}
+            ref={moving.ref}
+            data-dragging={moving['data-dragging']}
+            className={cn(
+              'flex items-center gap-xs rounded-md border border-line-soft bg-bg py-xs pr-xs',
+              rows.length > 1 ? 'pl-xs' : 'pl-md',
+              list.draggingId === row.id && 'shadow-elevation-2',
+            )}
+            style={{ ...colorTintStyle(colorFor?.(row) ?? null), ...moving.style }}
           >
+            {rows.length > 1 && <DragHandle label={row.name} handle={list.handleProps(row.id)} />}
             <button type="button" onClick={() => onOpen(row.id)} className="min-w-0 flex-1 text-left">
               <span className="block truncate text-body font-semibold text-ink">{row.name}</span>
               {sub ? <span className="block truncate text-caption text-ink-dim">{sub}</span> : null}
             </button>
             <RowIconButton label={`Edit ${row.name}`} onClick={() => onOpen(row.id)}>
               <Pencil aria-hidden="true" className="size-[14px]" />
-            </RowIconButton>
-            <RowIconButton label={`Move ${row.name} up`} disabled={index === 0} onClick={() => onMove(row.id, -1)}>
-              <ChevronUp aria-hidden="true" className="size-[14px]" />
-            </RowIconButton>
-            <RowIconButton label={`Move ${row.name} down`} disabled={index === rows.length - 1} onClick={() => onMove(row.id, 1)}>
-              <ChevronDown aria-hidden="true" className="size-[14px]" />
             </RowIconButton>
             <RowIconButton label={`Hide ${row.name}`} onClick={() => onHide(row.id)}>
               <Trash2 aria-hidden="true" className="size-[14px]" />

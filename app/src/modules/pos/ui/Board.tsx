@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ChevronDown, Plus } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
+import { usePointerReorder } from '@/components/ui/usePointerReorder'
 import { adjacentStage, stagesOf, ticketsInStage } from '../domain/board'
 import type { PosBoardData, PosCategory, PosStage, PosTicket } from '../domain/types'
-import { TicketCard } from './TicketCard'
+import { TicketCard, type TicketDrag } from './TicketCard'
 
 interface BoardProps {
   data: PosBoardData
@@ -20,7 +21,6 @@ interface BoardProps {
 }
 
 export function Board({ data, tickets, categories, pending, canCreate, onNewTicket, onOpenTicket, onMoveTicket, onCustomize }: BoardProps) {
-  const [dragging, setDragging] = useState<PosTicket | null>(null)
   const typeName = (id: string) => data.workTypes.find((t) => t.id === id)?.name ?? 'Unknown type'
 
   return (
@@ -34,13 +34,10 @@ export function Board({ data, tickets, categories, pending, canCreate, onNewTick
           prefix={data.settings.ticketPrefix}
           typeName={typeName}
           pending={pending}
-          dragging={dragging}
           canCreate={canCreate}
           onNewTicket={() => onNewTicket(category)}
           onOpenTicket={onOpenTicket}
           onMoveTicket={onMoveTicket}
-          onDragStart={setDragging}
-          onDragEnd={() => setDragging(null)}
           onCustomize={onCustomize}
         />
       ))}
@@ -55,13 +52,10 @@ function Lane({
   prefix,
   typeName,
   pending,
-  dragging,
   canCreate,
   onNewTicket,
   onOpenTicket,
   onMoveTicket,
-  onDragStart,
-  onDragEnd,
   onCustomize,
 }: {
   category: PosCategory
@@ -70,18 +64,56 @@ function Lane({
   prefix: string
   typeName: (id: string) => string
   pending: ReadonlySet<string>
-  dragging: PosTicket | null
   canCreate: boolean
   onNewTicket: () => void
   onOpenTicket: (t: PosTicket) => void
   onMoveTicket: (t: PosTicket, s: PosStage) => void
-  onDragStart: (t: PosTicket) => void
-  onDragEnd: () => void
   onCustomize: () => void
 }) {
   const [open, setOpen] = useState(true)
-  const [overStage, setOverStage] = useState<string | null>(null)
   const bodyId = `pos-lane-${category.id}`
+
+  // A dropped ticket stays in its new stage while the server saves the move (every POS write
+  // waits for the server); a failure puts it back, with a notice.
+  const [held, setHeld] = useState<{ id: string; stageId: string } | null>(null)
+  useEffect(() => {
+    if (held && !pending.has(`ticket:${held.id}`)) setHeld(null)
+  }, [held, pending])
+  const placed = held ? tickets.map((t) => (t.id === held.id ? { ...t, stageId: held.stageId } : t)) : tickets
+  const byId = new Map(placed.map((t) => [t.id, t]))
+
+  // Drag a ticket's grip — mouse on a PC, finger on a phone or iPad — onto another stage.
+  // Each stage is a lane of the shared pointer-reorder engine; within a stage, tickets keep their number order.
+  const reorder = usePointerReorder({
+    lanes: stages.map((stage) => ({ groupId: stage.id, buttonIds: ticketsInStage(placed, stage.id).map((t) => t.id) })),
+    enabled: true,
+    onCommit: (layout) => {
+      for (const lane of layout) {
+        for (const id of lane.buttonIds) {
+          const ticket = byId.get(id)
+          const stage = stages.find((s) => s.id === lane.groupId)
+          if (!ticket || !stage || ticket.stageId === stage.id) continue
+          setHeld({ id, stageId: stage.id })
+          onMoveTicket(ticket, stage)
+        }
+      }
+    },
+  })
+  const overStage = reorder.draggingId ? reorder.lanes.find((lane) => lane.buttonIds.includes(reorder.draggingId!))?.groupId ?? null : null
+  const dragFor = (ticket: PosTicket): TicketDrag => {
+    const props = reorder.itemProps(ticket.id)
+    return {
+      ref: props.ref,
+      style: { transform: props.style.transform, zIndex: props.style.zIndex },
+      dragging: reorder.draggingId === ticket.id,
+      onHandlePointerDown: (event) => {
+        if (pending.has(`ticket:${ticket.id}`) || event.button !== 0) return
+        event.preventDefault() // no text selection while dragging
+        props.onPointerDown(event)
+      },
+      handleStyle: { touchAction: props.style.touchAction, cursor: props.style.cursor },
+    }
+  }
 
   return (
     <section aria-label={category.name} className="rounded-lg border border-line bg-surface-2/40">
@@ -117,27 +149,17 @@ function Lane({
           ) : (
             <div className="-mx-md flex snap-x snap-mandatory gap-md overflow-x-auto px-md pb-sm mobile:gap-sm">
               {stages.map((stage) => {
-                const inStage = ticketsInStage(tickets, stage.id)
-                const droppable = dragging !== null && dragging.categoryId === category.id && dragging.stageId !== stage.id
+                const inStage = (reorder.lanes.find((lane) => lane.groupId === stage.id)?.buttonIds ?? []).flatMap((id) => byId.get(id) ?? [])
+                const draggedFrom = reorder.draggingId ? byId.get(reorder.draggingId)?.stageId : undefined
                 return (
                   <div
                     key={stage.id}
+                    ref={reorder.laneRef(stage.id)}
                     role="group"
                     aria-label={`${stage.name}, ${inStage.length} ${inStage.length === 1 ? 'ticket' : 'tickets'}`}
-                    onDragOver={(event) => {
-                      if (!droppable) return
-                      event.preventDefault()
-                      setOverStage(stage.id)
-                    }}
-                    onDragLeave={() => setOverStage((current) => (current === stage.id ? null : current))}
-                    onDrop={(event) => {
-                      event.preventDefault()
-                      setOverStage(null)
-                      if (droppable && dragging) onMoveTicket(dragging, stage)
-                    }}
                     className={cn(
                       'flex w-[280px] shrink-0 snap-start flex-col gap-sm rounded-md bg-bg/60 p-sm transition-colors mobile:w-[82vw]',
-                      overStage === stage.id && 'bg-ink/10 outline outline-2 outline-ink',
+                      overStage === stage.id && draggedFrom !== stage.id && 'bg-ink/10 outline outline-2 outline-ink',
                     )}
                   >
                     <h3 className="flex items-center justify-between px-xs pt-xs text-caption font-semibold uppercase tracking-tag text-ink-dim">
@@ -158,10 +180,12 @@ function Lane({
                           previous={adjacentStage(stages, ticket.stageId, -1)}
                           next={adjacentStage(stages, ticket.stageId, 1)}
                           busy={pending.has(`ticket:${ticket.id}`)}
+                          drag={dragFor(ticket)}
                           onOpen={() => onOpenTicket(ticket)}
-                          onMove={(target) => onMoveTicket(ticket, target)}
-                          onDragStart={() => onDragStart(ticket)}
-                          onDragEnd={onDragEnd}
+                          onMove={(target) => {
+                            setHeld({ id: ticket.id, stageId: target.id })
+                            onMoveTicket(ticket, target)
+                          }}
                         />
                       ))
                     )}

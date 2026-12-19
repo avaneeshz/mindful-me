@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, ImagePlus, Loader2 } from 'lucide-react'
+import { ImagePlus, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { fieldClass } from '@/components/ui/formField'
 import { CardImageCropper } from '@/components/editor/CardImageCropper'
@@ -16,14 +16,12 @@ import { cn } from '@/lib/utils'
  * anything is saved.
  */
 export function CardEditPanel({ card, onClose }: { card: number; onClose: () => void }) {
-  const { nameFor, imageFor, rename, setImage, rows, moveBy, moveToGroup } = useReflectionCards()
+  const { nameFor, imageFor, rename, setImage, rows, moveToGroup } = useReflectionCards()
   const fileRef = useRef<HTMLInputElement>(null)
   const [name, setName] = useState(nameFor(card))
   const { chosen, view, setView, problem, choose, frame, cancel } = useCardPicture()
-  // Where the tile sits is within its own category: position, and which category it is in.
+  // Which category the tile is in. Its place within the category is changed by dragging it in Edit mode.
   const home = rows.find((row) => row.cards.includes(card))
-  const position = home ? home.cards.indexOf(card) : 0
-  const count = home ? home.cards.length : 1
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -122,32 +120,6 @@ export function CardEditPanel({ card, onClose }: { card: number; onClose: () => 
           </select>
         </div>
       )}
-
-      <div className="flex items-center justify-between gap-sm" role="group" aria-label="Position">
-        <span className="text-caption font-semibold text-ink">
-          Position <span className="font-normal text-ink-dim">{position + 1} of {count}</span>
-        </span>
-        <span className="flex items-center gap-xs">
-          <Button
-            type="button"
-            variant="outline"
-            aria-label="Move earlier"
-            disabled={busy || position <= 0}
-            onClick={() => void run(() => moveBy(card, -1), () => undefined)}
-          >
-            <ArrowLeft aria-hidden="true" className="size-[14px]" />
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            aria-label="Move later"
-            disabled={busy || position === count - 1}
-            onClick={() => void run(() => moveBy(card, 1), () => undefined)}
-          >
-            <ArrowRight aria-hidden="true" className="size-[14px]" />
-          </Button>
-        </span>
-      </div>
 
       <form
         className="flex flex-col gap-xs"
