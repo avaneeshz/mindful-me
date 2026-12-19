@@ -36,6 +36,9 @@ export function LogActivityModal({
   staging,
   activities,
   horizonCap = WINDOW_END,
+  pageDateISO,
+  nearbyActivities,
+  onSetRange,
   maxDuration,
   canCommit,
   onPickOption,
@@ -63,6 +66,12 @@ export function LogActivityModal({
   activities: ActivityList
   /** How far past the page's window a stretch may reach — see `BoardState.horizonCap`. */
   horizonCap?: number
+  /** The page's own day, `YYYY-MM-DD` — what the time strip's times are relative to. */
+  pageDateISO: string
+  /** Activities on the days around the page kept on this device, for the exact-time panel's overlap check. */
+  nearbyActivities?: ActivityList
+  /** An exact start and length typed in the time strip's date-and-time panel. */
+  onSetRange: (startMinutes: number, durationMinutes: number) => void
   maxDuration: number
   canCommit: boolean
   onPickOption: (level: number, value: string) => void
@@ -134,6 +143,10 @@ export function LogActivityModal({
           uses (a plain black wash, regardless of light/dark). */}
       <Dialog.Overlay className="fixed inset-0 z-40 bg-black/45" />
       <Dialog.Content
+        // Escape inside a nested panel (the time strip's date-and-time panel) closes only that panel.
+        onEscapeKeyDown={(event) => {
+          if ((event.target as Element | null)?.closest?.('[data-escape-closes-panel]')) event.preventDefault()
+        }}
         // Wide, not tall (mockup reference: 760px) — a short sheet on
         // iPad-landscape/desktop, height driven by content, not the other
         // way around. Full-screen on mobile, same as before.
@@ -224,6 +237,9 @@ export function LogActivityModal({
                 activities={activities}
                 horizonCap={horizonCap}
                 cardName={staging.cardName}
+                pageDateISO={pageDateISO}
+                nearbyActivities={nearbyActivities}
+                onSetRange={onSetRange}
                 startMinutes={staging.startMinutes}
                 durationMinutes={staging.durationMinutes}
                 editingId={staging.editingId}
