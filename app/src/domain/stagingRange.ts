@@ -1,5 +1,5 @@
 import { addDaysISO, clockToMinutes, daysBetweenISO } from '@/domain/quickLog'
-import { maxContiguousDuration, type ScheduleBounds } from '@/domain/scheduling'
+import { maxContiguousDuration, moveBounds, type ScheduleBounds } from '@/domain/scheduling'
 import type { ActivityList, ScheduledActivity } from '@/domain/types'
 import { MINUTES_PER_DAY, overlapsWindow, shortDateLabel, WINDOW_END, WINDOW_START, windowBoundsFor } from '@/domain/windowAxis'
 
@@ -60,6 +60,33 @@ export function stagingBoundsFor(
 ): ScheduleBounds {
   const bounds = windowBoundsFor(editing, horizonCap)
   return stagedStart === null ? bounds : { floor: Math.min(bounds.floor, stagedStart), horizon: bounds.horizon }
+}
+
+/**
+ * Whether the time strip's pill is pressed against a real limit: something
+ * already logged, or the edge of the window the page can reach. Drives the
+ * strip's "Capped" message.
+ *
+ * A start typed on the day before moves the floor down to that start
+ * (`stagingBoundsFor`), so the start always sits on the floor. That floor is
+ * not a limit worth announcing: an earlier start is one tap on the time away.
+ * There, only an activity ending exactly at the start pins it.
+ */
+export function stagingPinned(
+  activities: ActivityList,
+  startMinutes: number,
+  durationMinutes: number,
+  editingId: string | null,
+  horizonCap: number,
+): boolean {
+  const editing = editingId ? activities.find((a) => a.id === editingId) : null
+  const bounds = stagingBoundsFor(editing, startMinutes, horizonCap)
+  const { min, max } = moveBounds(activities, startMinutes, durationMinutes, editingId, bounds)
+  const startBeforePage = startMinutes < windowBoundsFor(editing, horizonCap).floor
+  const startPinned = startBeforePage
+    ? activities.some((a) => a.id !== editingId && a.durationMinutes > 0 && a.startMinutes + a.durationMinutes === startMinutes)
+    : startMinutes <= min
+  return startPinned || startMinutes >= max || durationMinutes >= maxContiguousDuration(activities, startMinutes, editingId, bounds)
 }
 
 export type StagingRangeCheck =
