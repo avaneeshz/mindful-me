@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { formatMinutes } from '@/domain/slots'
-import { WINDOW_END, windowBoundsFor } from '@/domain/windowAxis'
+import { WINDOW_END } from '@/domain/windowAxis'
+import { edgeDateLabel, stagingBoundsFor } from '@/domain/stagingRange'
+import { StagingTimeEditor } from './StagingTimeEditor'
 import {
   clampMove,
   clampResizeStart,
@@ -35,13 +37,18 @@ import { cn } from '@/lib/utils'
  * The pill carries no text of its own — the modal's own header already
  * names the activity — and instead two live time labels float ABOVE the
  * track, each anchored over its own edge and sliding with it as the pill
- * moves/resizes (approved mockup).
+ * moves/resizes (approved mockup). Tapping either label opens a panel to
+ * type the exact start and end, each with a date (`StagingTimeEditor`), so a
+ * start on the day before (last night's Sleep) is a tap away.
  */
 
 /** Half the visible ruler window, in minutes either side of the anchor. */
 const WINDOW_HALF_MINUTES = 180
 /** Ruler padding either side of an activity too long to fit the centred window. */
 const LONG_ACTIVITY_PADDING_MINUTES = 60
+
+/** Below this pill width (% of the ruler) the two time labels sit either side of it rather than centred on its edges. */
+const LABELS_APART_BELOW_PCT = 30
 
 export const DURATION_DRAG_MESSAGE_ID = 'duration-drag-capacity-message'
 
@@ -50,27 +57,37 @@ interface DurationDragBlockProps {
   /** How far past the page's window a stretch may reach — see `BoardState.horizonCap`. */
   horizonCap?: number
   cardName: string
+  /** The page's own day, `YYYY-MM-DD`: what the strip's times are relative to. */
+  pageDateISO: string
+  /** What else is logged around the page that the page itself doesn't hold (other days kept on this device). */
+  nearbyActivities?: ActivityList
   startMinutes: number
   durationMinutes: number
   editingId: string | null
   onMove: (minutes: number) => void
   onResizeStart: (minutes: number) => void
   onSetDuration: (minutes: number) => void
+  /** An exact start and length from the time panel, already checked to fit. */
+  onSetRange: (startMinutes: number, durationMinutes: number) => void
 }
 
 export function DurationDragBlock({
   activities,
   horizonCap = WINDOW_END,
   cardName,
+  pageDateISO,
+  nearbyActivities = [],
   startMinutes,
   durationMinutes,
   editingId,
   onMove,
   onResizeStart,
   onSetDuration,
+  onSetRange,
 }: DurationDragBlockProps) {
   const trackRef = useRef<HTMLDivElement>(null)
   const [dragKind, setDragKind] = useState<'move' | 'resize-start' | 'resize-end' | null>(null)
+  const [editingTime, setEditingTime] = useState<'start' | 'end' | null>(null)
 
   // Fixed for the component's lifetime (one modal open) so the ruler doesn't
   // visually re-center under a drag in progress — computed once from the
@@ -89,14 +106,21 @@ export function DurationDragBlock({
   // A stretch can now run on for as long as nothing else is logged, so the
   // ruler grows to keep its end in view — but only between drags, never under
   // the pointer, so the pill still follows the cursor.
+  // A start typed on the day before grows it to the left the same way.
   useEffect(() => {
     if (dragKind !== null) return
-    const needed = startMinutes + durationMinutes + LONG_ACTIVITY_PADDING_MINUTES
-    setRuler((ruler) => (needed > ruler.windowEnd ? { ...ruler, windowEnd: needed } : ruler))
+    const neededEnd = startMinutes + durationMinutes + LONG_ACTIVITY_PADDING_MINUTES
+    const neededStart = startMinutes - LONG_ACTIVITY_PADDING_MINUTES
+    setRuler((ruler) =>
+      neededEnd > ruler.windowEnd || neededStart < ruler.windowStart
+        ? { windowStart: Math.min(ruler.windowStart, neededStart), windowEnd: Math.max(ruler.windowEnd, neededEnd) }
+        : ruler,
+    )
   }, [dragKind, startMinutes, durationMinutes])
   // The page's 06:00 -> 06:00 window, widened to contain the activity being
-  // edited when it already runs past an edge — the same bounds the reducer uses.
-  const bounds = windowBoundsFor(editingId ? activities.find((a) => a.id === editingId) : null, horizonCap)
+  // edited when it already runs past an edge (and a start typed on the day
+  // before) — the same bounds the reducer uses.
+  const bounds = stagingBoundsFor(editingId ? activities.find((a) => a.id === editingId) : null, startMinutes, horizonCap)
   const windowMinutes = windowEnd - windowStart
 
   function pctFor(minute: number): number {
@@ -202,8 +226,26 @@ export function DurationDragBlock({
           the pill's own left/right edge, sliding with it as it's
           dragged/resized/keyboard-moved. */}
       <div className="relative h-[26px] w-full">
-        <EdgeTimeLabel leftPct={pillLeft} minutes={startMinutes} />
-        <EdgeTimeLabel leftPct={pillRight} minutes={startMinutes + durationMinutes} />
+        {/* Close together (a short activity, a narrow phone) the two labels sit
+            either side of the pill instead of overlapping, so each stays tappable. */}
+        <EdgeTimeLabel
+          side="start"
+          apart={pillRight - pillLeft < LABELS_APART_BELOW_PCT}
+          leftPct={pillLeft}
+          minutes={startMinutes}
+          dateLabel={edgeDateLabel(pageDateISO, startMinutes)}
+          open={editingTime !== null}
+          onOpen={() => setEditingTime('start')}
+        />
+        <EdgeTimeLabel
+          side="end"
+          apart={pillRight - pillLeft < LABELS_APART_BELOW_PCT}
+          leftPct={pillRight}
+          minutes={startMinutes + durationMinutes}
+          dateLabel={edgeDateLabel(pageDateISO, startMinutes + durationMinutes)}
+          open={editingTime !== null}
+          onOpen={() => setEditingTime('end')}
+        />
       </div>
       <div ref={trackRef} className="relative h-[40px] w-full overflow-hidden rounded-md bg-bg">
         {neighbors.map((a) => {
@@ -299,7 +341,20 @@ export function DurationDragBlock({
         <span>{formatMinutes(windowStart)}</span>
         <span>{formatMinutes(windowEnd)}</span>
       </div>
-      {pinned && (
+      {editingTime && (
+        <StagingTimeEditor
+          pageDateISO={pageDateISO}
+          startMinutes={startMinutes}
+          durationMinutes={durationMinutes}
+          focus={editingTime}
+          activities={[...activities, ...nearbyActivities]}
+          editingId={editingId}
+          horizonCap={horizonCap}
+          onApply={onSetRange}
+          onClose={() => setEditingTime(null)}
+        />
+      )}
+      {pinned && !editingTime && (
         <p id={DURATION_DRAG_MESSAGE_ID} role="status" className="text-note font-medium text-ink">
           Capped — the next logged activity, or the end of the next day, is right there.
         </p>
@@ -308,18 +363,56 @@ export function DurationDragBlock({
   )
 }
 
-/** A time badge anchored above its own edge of the track, with a short connecting tick down to it. */
-function EdgeTimeLabel({ leftPct, minutes }: { leftPct: number; minutes: number }) {
+/**
+ * A time badge anchored above its own edge of the track, with a short
+ * connecting tick down to it. It is a button: tapping it opens the panel to
+ * type the exact start and end with dates. Outside the page's own window the
+ * date shows beside the time.
+ */
+function EdgeTimeLabel({
+  side,
+  apart,
+  leftPct,
+  minutes,
+  dateLabel,
+  open,
+  onOpen,
+}: {
+  side: 'start' | 'end'
+  /** Sit wholly outside the pill (start to the left of its edge, end to the right) instead of centred on the edge. */
+  apart: boolean
+  leftPct: number
+  minutes: number
+  dateLabel: string | null
+  open: boolean
+  onOpen: () => void
+}) {
+  const time = formatMinutes(minutes)
+  const shown = dateLabel ? `${dateLabel} ${time}` : time
   return (
     <div
-      aria-hidden="true"
-      className="absolute top-0 flex -translate-x-1/2 flex-col items-center"
+      className={cn(
+        'absolute top-0 flex flex-col',
+        !apart && '-translate-x-1/2 items-center',
+        apart && side === 'start' && '-translate-x-full items-end',
+        apart && side === 'end' && 'items-start',
+      )}
       style={{ left: `${leftPct}%` }}
     >
-      <span className="whitespace-nowrap rounded-full border border-line bg-surface-2 px-sm py-px text-nano font-extrabold text-ink">
-        {formatMinutes(minutes)}
-      </span>
-      <span className="mt-px h-[6px] w-px bg-line" />
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-expanded={open}
+        aria-label={`${side === 'start' ? 'Start' : 'End'} ${shown}. Set the date and time`}
+        className={cn(
+          'whitespace-nowrap rounded-full border border-line bg-surface-2 px-sm py-px text-nano font-extrabold text-ink transition-colors',
+          'hover:border-ink active:bg-line-soft focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink',
+          open && 'border-ink',
+        )}
+      >
+        {shown}
+      </button>
+      <span aria-hidden="true" className="mt-px h-[6px] w-px bg-line" />
     </div>
   )
 }

@@ -1475,3 +1475,35 @@ describe('discardActivity — forgetting an activity the server never accepted',
     expect(boardReducer(state, { type: 'discardActivity', id: 'nope' })).toBe(state)
   })
 })
+
+describe('setStagingRange — an exact start and end typed with dates', () => {
+  it('takes a start on the day before and commits it there', () => {
+    let state = run(start(), { type: 'pickCard', cardName: 'Homework' })
+    state = boardReducer(state, { type: 'setStagingRange', startMinutes: -120, durationMinutes: 540 })
+    expect(state.staging).toMatchObject({ startMinutes: -120, durationMinutes: 540 })
+    // Dragging afterwards keeps working from there instead of snapping back into the window.
+    state = boardReducer(state, { type: 'setDuration', minutes: 560 })
+    expect(state.staging.durationMinutes).toBe(560)
+    state = boardReducer(state, { type: 'commit' })
+    expect(real(state)).toEqual([expect.objectContaining({ name: 'Homework', startMinutes: -120, durationMinutes: 560 })])
+  })
+
+  it('ignores a range that overlaps, is empty, or is wholly on another day', () => {
+    const busy: ScheduledActivity[] = [
+      { id: 'b', name: 'Meal Prep', path: [], startMinutes: 420, durationMinutes: 60, flags: [], status: 'planned' } as unknown as ScheduledActivity,
+    ]
+    const staged = run(start(busy), { type: 'pickCard', cardName: 'Homework' })
+    for (const action of [
+      { type: 'setStagingRange', startMinutes: -120, durationMinutes: 600 },
+      { type: 'setStagingRange', startMinutes: 600, durationMinutes: 0 },
+      { type: 'setStagingRange', startMinutes: -300, durationMinutes: 60 },
+    ] as BoardAction[]) {
+      expect(boardReducer(staged, action).staging).toEqual(staged.staging)
+    }
+  })
+
+  it('does nothing when nothing is being logged', () => {
+    const state = start()
+    expect(boardReducer(state, { type: 'setStagingRange', startMinutes: 600, durationMinutes: 30 })).toBe(state)
+  })
+})

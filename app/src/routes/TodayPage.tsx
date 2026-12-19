@@ -11,7 +11,7 @@ import { EditSectionLabel } from '@/components/ui/EditSectionLabel'
 
 export function TodayPage() {
   const { editMode, activityTilesEdit, stateTilesEdit } = useEditMode()
-  const { state, dispatch, now, nowSlot, viewedDate, isViewingToday, syncQueue } = useBoard()
+  const { state, dispatch, now, nowSlot, viewedDate, isViewingToday, syncQueue, nearbyActivities } = useBoard()
   const colors = useActivityColors()
 
   // Which activity + reflection card the note-entry popup is currently open
@@ -87,6 +87,7 @@ export function TodayPage() {
           // selected slot only means something while viewing today.
           nowSlot={isViewingToday ? nowSlot : -1}
           viewedDate={viewedDate}
+          nearbyActivities={nearbyActivities}
           onOpenReflectionNote={openMapping}
           syncQueue={syncQueue}
           editMode={activityTilesEdit}

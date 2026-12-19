@@ -13,6 +13,8 @@ function renderModal(overrides: Partial<ComponentProps<typeof LogActivityModal>>
       staging={EMPTY_STAGING}
       activities={NO_ACTIVITIES}
       maxDuration={30}
+      pageDateISO="2026-12-19"
+      onSetRange={() => {}}
       canCommit={false}
       onPickOption={() => {}}
       onStep={() => {}}
@@ -332,6 +334,8 @@ describe('feature-flag-gated duration fallback', () => {
         staging={{ ...EmptyStaging, cardName: 'Night Sleep' }}
         activities={NO_ACTIVITIES}
         maxDuration={30}
+        pageDateISO="2026-12-19"
+        onSetRange={() => {}}
         canCommit={false}
         onPickOption={() => {}}
         onStep={() => {}}
