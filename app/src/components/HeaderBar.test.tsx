@@ -97,7 +97,7 @@ describe('HeaderBar download control', () => {
 describe('HeaderBar checklist control', () => {
   it('renders Supplements as a checklist button, generalized off the dynamic config', () => {
     const html = render()
-    expect(html).toMatch(/<button[^>]*aria-label="Supplements, 0 of 7 taken"/)
+    expect(html).toMatch(/<button[^>]*aria-label="Supplements, 0 of 7 done"/)
   })
 })
 
