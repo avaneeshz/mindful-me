@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { emptyCompletion, fullDayChecklist, SUPPLEMENT_ITEMS, supplementItemLabel } from './supplements'
+import { emptyCompletion, fullDayChecklist, mergeServerDay, putDayCompletion, SUPPLEMENT_ITEMS, supplementItemLabel } from './supplements'
 import type { SupplementCompletion } from './supplements'
 
 describe('SUPPLEMENT_ITEMS', () => {
@@ -71,5 +71,33 @@ describe('fullDayChecklist', () => {
     const checklist = fullDayChecklist(SUPPLEMENT_ITEMS, '2026-09-13', [])
     const keys = checklist.map((entry) => entry.itemKey)
     expect(keys).toEqual(SUPPLEMENT_ITEMS.map((item) => item.key))
+  })
+})
+
+describe('checklist day state', () => {
+  const entry = (itemKey: string, done: boolean, localDate = '2026-09-11') => ({
+    itemKey,
+    localDate,
+    done,
+    note: '',
+    completedAt: done ? '2026-09-11T08:00:00Z' : null,
+  })
+
+  it('a read that was on its way never overwrites an item ticked meanwhile', () => {
+    const local = [entry('zinc', true)]
+    const server = [entry('zinc', false), entry('omega', true)]
+    expect(mergeServerDay(local, server, new Set(['zinc']))).toEqual([entry('omega', true), entry('zinc', true)])
+  })
+
+  it('otherwise the server’s copy wins', () => {
+    expect(mergeServerDay([entry('zinc', false)], [entry('zinc', true)], new Set())).toEqual([entry('zinc', true)])
+  })
+
+  it('a late server answer lands on the day it was made for, not the day now on screen', () => {
+    const days = { 'b:2026-09-12': [] }
+    const next = putDayCompletion(days, 'b:2026-09-11', 'zinc', entry('zinc', true))
+    expect(next['b:2026-09-12']).toEqual([])
+    expect(next['b:2026-09-11']).toEqual([entry('zinc', true)])
+    expect(putDayCompletion(next, 'b:2026-09-11', 'zinc', undefined)['b:2026-09-11']).toEqual([])
   })
 })

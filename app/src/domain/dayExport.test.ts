@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { assembleDayExport } from './dayExport'
 import type { ActivityField } from './activityFields'
+import { DEFAULT_HEADER_BUTTONS, type HeaderButtonConfig } from './headerButtons'
 import type { NoteEntry } from './notes'
 import type { ActivityList, ScheduledActivity } from './types'
 
@@ -96,10 +97,15 @@ describe('assembleDayExport', () => {
     expect(result.isEmpty).toBe(false)
   })
 
-  it('excludes a zero-duration flag-only marker from the activity list', () => {
-    const activities: ActivityList = [activity({ name: null, durationMinutes: 0, flags: ['Triggered'] })]
+  it('includes a flag-only marker (a logged protective response), but not an empty placeholder', () => {
+    const activities: ActivityList = [
+      activity({ id: 'm1', name: null, durationMinutes: 0, flags: ['Triggered'] }),
+      activity({ id: 'm2', name: null, durationMinutes: 0, flags: [] }),
+    ]
     const result = assembleDayExport({ viewedDate, activities, noteEntries: [], reflectionCardTitle })
-    expect(result.activities).toEqual([])
+    expect(result.activities.map((a) => a.id)).toEqual(['m1'])
+    expect(result.activities[0]).toMatchObject({ isMarker: true, name: 'Marker', flag: 'Triggered', durationLabel: '' })
+    expect(result.isEmpty).toBe(false)
   })
 
   it('includes a midnight-crossing activity in FULL, attributed to the day it started on (rule 2)', () => {
@@ -206,5 +212,108 @@ describe('assembleDayExport — the activity’s own notes and fields', () => {
   it('keeps the fixed layout for an older entry, or when the fields are unavailable', () => {
     expect(run(activity({ quality: ['Flow'] }), () => fields).customFields).toBeNull()
     expect(run(activity({ fieldValues: { g: { text: 'x', labels: [] } } })).customFields).toBeNull()
+  })
+
+  describe('with the frame’s own header buttons', () => {
+    const supplements = DEFAULT_HEADER_BUTTONS.find((b) => b.category === 'checklist')!
+    const steps = DEFAULT_HEADER_BUTTONS.find((b) => b.id === 'steps')!
+    const userDayValue: HeaderButtonConfig = { ...steps, id: 'water-id', key: 'water', label: 'Water', dayValueUnit: 'int' }
+    const userChecklist: HeaderButtonConfig = {
+      ...supplements,
+      id: 'chores-id',
+      label: 'Chores',
+      checklistItems: [
+        { key: 'dishes', label: 'Dishes' },
+        { key: 'laundry', label: 'Laundry' },
+      ],
+    }
+    const userNotes: HeaderButtonConfig = {
+      ...DEFAULT_HEADER_BUTTONS.find((b) => b.category === 'notes')!,
+      id: 'tile-note-id',
+      key: 'tile3_abc',
+      label: 'Calm tile notes',
+    }
+    const buttons = [...DEFAULT_HEADER_BUTTONS, userDayValue, userChecklist, userNotes]
+
+    it('exports every day-value button the user added, not only Steps and Protein', () => {
+      const result = assembleDayExport({
+        viewedDate,
+        activities: [],
+        noteEntries: [],
+        reflectionCardTitle,
+        headerButtons: buttons,
+        dayValues: { steps: 4200, water: 6 },
+      })
+      expect(result.displayValues).toEqual(
+        expect.arrayContaining([
+          { label: 'Steps', valueLabel: '4.2k' },
+          { label: 'Water', valueLabel: '6' },
+        ]),
+      )
+    })
+
+    it('exports each checklist touched that day with every item, its tick and its note', () => {
+      const result = assembleDayExport({
+        viewedDate,
+        activities: [],
+        noteEntries: [],
+        reflectionCardTitle,
+        headerButtons: buttons,
+        checklistCompletions: {
+          'chores-id': [
+            { itemKey: 'laundry', localDate: '2026-09-11', done: true, note: 'Two loads', completedAt: '2026-09-11T08:00:00Z' },
+          ],
+          [supplements.id]: [],
+        },
+      })
+      expect(result.checklists).toEqual([
+        {
+          label: 'Chores',
+          doneCount: 1,
+          total: 2,
+          items: [
+            { label: 'Dishes', done: false, note: null },
+            { label: 'Laundry', done: true, note: 'Two loads' },
+          ],
+        },
+      ])
+      expect(result.isEmpty).toBe(false)
+    })
+
+    it('labels a State Tile note with its own button name', () => {
+      const result = assembleDayExport({
+        viewedDate,
+        activities: [],
+        noteEntries: [note({ buttonKey: 'tile3_abc' })],
+        reflectionCardTitle,
+        headerButtons: buttons,
+      })
+      expect(result.noteEntries[0].buttonLabel).toBe('Calm tile notes')
+    })
+
+    it('exports the second note and every multiple-select answer an activity button recorded', () => {
+      const sleep = DEFAULT_HEADER_BUTTONS.find((b) => b.category === 'activity' && b.noteFields.some((f) => f.fieldKind === 'multiselect'))!
+      const multi = sleep.noteFields.find((f) => f.fieldKind === 'multiselect')!
+      const result = assembleDayExport({
+        viewedDate,
+        activities: [
+          activity({
+            name: sleep.activityName,
+            status: 'completed',
+            dreamsNote: 'Flying over water.',
+            fieldSelections: { [multi.id]: ['Deep', 'Rested'] },
+          }),
+        ],
+        noteEntries: [],
+        reflectionCardTitle,
+        headerButtons: buttons,
+      })
+      expect(result.activities[0].done).toBe(true)
+      expect(result.activities[0].buttonFields).toEqual([
+        { label: expect.any(String), value: 'Flying over water.' },
+        { label: multi.label, value: 'Deep, Rested' },
+      ])
+      expect(result.displayValues).toContainEqual({ label: sleep.label, valueLabel: '30m' })
+    })
   })
 })

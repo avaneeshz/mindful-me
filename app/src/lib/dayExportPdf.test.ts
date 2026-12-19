@@ -8,6 +8,7 @@ const EMPTY_DATA: DayExportData = {
   activities: [],
   noteEntries: [],
   displayValues: [],
+  checklists: [],
   isEmpty: true,
 }
 
@@ -18,6 +19,8 @@ const FULL_DATA: DayExportData = {
     {
       id: 'a1',
       name: 'Meditation',
+      isMarker: false,
+      done: true,
       pathLabel: 'Silent',
       timeRangeLabel: '6:00 AM – 6:20 AM',
       durationLabel: '20m',
@@ -26,6 +29,7 @@ const FULL_DATA: DayExportData = {
       flag: 'Anger',
       notes: 'Felt centred.',
       customFields: null,
+      buttonFields: [{ label: 'Dreams', value: 'Flying over water.' }],
       reflections: [{ card: 3, title: 'Internal Systems', note: 'Check-in.' }],
     },
   ],
@@ -41,6 +45,17 @@ const FULL_DATA: DayExportData = {
   displayValues: [
     { label: 'Vipassana', valueLabel: '45m' },
     { label: 'Steps', valueLabel: '4.2k' },
+  ],
+  checklists: [
+    {
+      label: 'Supplements',
+      doneCount: 1,
+      total: 2,
+      items: [
+        { label: 'Zinc (post-breakfast)', done: true, note: 'With food.' },
+        { label: 'Omega (post-lunch)', done: false, note: null },
+      ],
+    },
   ],
   isEmpty: false,
 }

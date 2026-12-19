@@ -1,4 +1,4 @@
-import { supabase } from '@/lib/supabaseClient'
+import { supabase, supabaseForFrame } from '@/lib/supabaseClient'
 import { isPermanentRejection, rejectionMessage, type RejectionSubject } from '@/domain/serverRejection'
 import { dedupeHeaderButtonInput } from '@/domain/headerButtonForm'
 import {
@@ -36,9 +36,13 @@ function refusal(
  * knows not to overwrite local state in the latter case — mirrors every
  * other `api/*` list function in this project.
  */
-export async function apiListHeaderButtons(): Promise<HeaderButtonConfig[] | null> {
-  if (!supabase) return null
-  const { data, error } = await supabase.rpc('list_header_buttons')
+export async function apiListHeaderButtons(
+  /** Read another frame's buttons instead of the frame on screen. */
+  frame?: number,
+): Promise<HeaderButtonConfig[] | null> {
+  const client = frame === undefined ? supabase : supabaseForFrame(frame)
+  if (!client) return null
+  const { data, error } = await client.rpc('list_header_buttons')
   if (error) {
     // eslint-disable-next-line no-console
     console.warn('[headerButtons] list_header_buttons failed — staying on local data', error.message)

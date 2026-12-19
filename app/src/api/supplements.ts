@@ -1,4 +1,4 @@
-import { supabase } from '@/lib/supabaseClient'
+import { supabase, supabaseForFrame } from '@/lib/supabaseClient'
 import type { SupplementCompletion, SupplementItemKey } from '@/domain/supplements'
 
 interface SupplementCompletionDto {
@@ -32,9 +32,12 @@ function dtoToClient(dto: SupplementCompletionDto): SupplementCompletion {
 export async function apiListSupplementCompletions(
   headerButtonId: string,
   localDate: string,
+  /** Read another frame's checklist instead of the frame on screen. */
+  frame?: number,
 ): Promise<SupplementCompletion[] | null> {
-  if (!supabase) return null
-  const { data, error } = await supabase.rpc('list_supplement_completions', {
+  const client = frame === undefined ? supabase : supabaseForFrame(frame)
+  if (!client) return null
+  const { data, error } = await client.rpc('list_supplement_completions', {
     p_header_button_id: headerButtonId,
     p_local_date: localDate,
   })

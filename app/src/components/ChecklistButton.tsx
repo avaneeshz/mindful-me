@@ -39,8 +39,12 @@ export function ChecklistButton({ button, viewedDate }: { button: HeaderButtonCo
 
   const items = button.checklistItems
   const localDate = localDateISO(viewedDate)
-  const { checklist, status, error, setCompletion } = useSupplementCompletions(button.id, items, localDate, open)
-  const doneCount = checklist.filter((entry) => entry.done).length
+  const { checklist, doneCount, loaded, status, error, setCompletion } = useSupplementCompletions(
+    button.id,
+    items,
+    localDate,
+    open,
+  )
 
   useEffect(() => {
     if (!open) return
@@ -108,14 +112,14 @@ export function ChecklistButton({ button, viewedDate }: { button: HeaderButtonCo
         type="button"
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={`${button.label}, ${doneCount} of ${checklist.length} taken`}
+        aria-label={loaded ? `${button.label}, ${doneCount} of ${checklist.length} done` : `${button.label}, loading`}
         onClick={toggle}
         className={cn(chipVariants({ tone: 'surface', size: 'sm', interactive: true }), 'font-semibold')}
       >
         <span>{button.label}</span>
         {items.length > 0 && (
           <span aria-hidden="true" className="tabular-nums text-ink-dim">
-            {doneCount}/{checklist.length}
+            {loaded ? doneCount : '–'}/{checklist.length}
           </span>
         )}
       </button>

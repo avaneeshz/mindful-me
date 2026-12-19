@@ -163,14 +163,13 @@ function ChecklistChip({ button }: { button: HeaderButtonConfig }) {
   const { day } = useStore()
   const [open, setOpen] = useState(false)
   const completions = useSupplementCompletions(button.id, button.checklistItems, day, open)
-  const { checklist } = completions
-  const done = checklist.filter((e) => e.done).length
+  const { doneCount: done, loaded } = completions
   const total = button.checklistItems.length
   const progress = total > 0 ? done / total : 0
   return (
     <Chip
       label={button.label}
-      value={`${done}/${total}`}
+      value={`${loaded ? done : '–'}/${total}`}
       complete={total > 0 && done === total}
       lead={
         <ProgressRing value={progress} size={36} complete={total > 0 && done === total}>

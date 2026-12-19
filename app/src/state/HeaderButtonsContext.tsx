@@ -20,3 +20,8 @@ export function useSharedHeaderButtons(): UseHeaderButtonsResult {
   if (!value) throw new Error('useSharedHeaderButtons must be used inside a <HeaderButtonsProvider>')
   return value
 }
+
+/** The shared list when mounted inside a `<HeaderButtonsProvider>`, else `null` (e.g. the Lumen shell). */
+export function useOptionalSharedHeaderButtons(): UseHeaderButtonsResult | null {
+  return useContext(HeaderButtonsContext)
+}
