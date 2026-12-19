@@ -99,6 +99,12 @@ interface BoardContextValue {
    * on screen. Returns a conflict instead of writing when it doesn't fit.
    */
   logQuickLog: (input: QuickLogInput) => QuickLogResult
+  /**
+   * What is logged on the days around the page that the page itself doesn't
+   * hold, on the page's axis — for checking a time typed with a date. Empty
+   * when signed in: the server checks overlaps with the days around it.
+   */
+  nearbyActivities: () => ScheduledActivity[]
   /** Tries one refused or waiting write again right away — "Not synced" → Retry. */
   retrySyncItem: (itemId: string) => void
   /**
@@ -506,6 +512,7 @@ export function BoardProvider({ children, now: fixedNow }: BoardProviderProps) {
       isViewingToday,
       setViewedDate,
       logQuickLog,
+      nearbyActivities: () => localNeighbourhood(viewedDate, new Set(state.activities.map((a) => a.id))),
       retrySyncItem: retryItem,
       discardSyncItem,
       syncQueue: queue,

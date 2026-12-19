@@ -1,6 +1,7 @@
 import { findCard } from '@/data/activities'
-import { windowBoundsFor, CLASSIC_WINDOW_BOUNDS, WINDOW_END } from '@/domain/windowAxis'
+import { windowBoundsFor, CLASSIC_WINDOW_BOUNDS, overlapsWindow, WINDOW_END } from '@/domain/windowAxis'
 import { slotIndexFromDate, slotMinuteRange } from '@/domain/slots'
+import { stagingBoundsFor } from '@/domain/stagingRange'
 import {
   clampDuration,
   clampMove,
@@ -136,6 +137,8 @@ export type BoardAction =
    * `setDuration`/`stepDuration` (start fixed, duration changes), reused.
    */
   | { type: 'resizeStagingStart'; minutes: number }
+  /** An exact start and length typed with dates (tap a time above the strip); ignored unless it fits. */
+  | { type: 'setStagingRange'; startMinutes: number; durationMinutes: number }
   | { type: 'setStagingFlag'; flag: FlagId | null }
   /** Multi-select toggle — adds the quality if absent, removes it if present. */
   | { type: 'toggleStagingQuality'; quality: ActivityQuality }
@@ -270,11 +273,12 @@ export function stagingOptions(staging: StagingState): { options: string[]; leve
 /**
  * The schedule bounds for staging/committing: the page's 06:00 -> 06:00 window,
  * widened to contain the activity being edited when it already runs past an
- * edge (Sleep started the evening before, viewed the next morning).
+ * edge (Sleep started the evening before, viewed the next morning), and the
+ * staged start when one was typed on the day before.
  */
 function boundsFor(state: BoardState, editingId: string | null): ScheduleBounds {
   const editing = editingId ? state.activities.find((a) => a.id === editingId) : null
-  return windowBoundsFor(editing, state.horizonCap)
+  return stagingBoundsFor(editing, state.staging.cardName ? state.staging.startMinutes : null, state.horizonCap)
 }
 
 export function createInitialState(activities: ScheduledActivity[], now: Date): BoardState {
@@ -409,6 +413,23 @@ export function boardReducer(state: BoardState, action: BoardAction): BoardState
       )
       if (next === state.staging.startMinutes) return state
       return { ...state, staging: { ...state.staging, startMinutes: next } }
+    }
+
+    case 'setStagingRange': {
+      if (!state.staging.cardName) return state
+      const { startMinutes, durationMinutes } = action
+      if (!Number.isInteger(startMinutes) || !Number.isInteger(durationMinutes) || durationMinutes <= 0) return state
+      if (!overlapsWindow({ startMinutes, durationMinutes })) return state
+      const editing = state.staging.editingId ? state.activities.find((a) => a.id === state.staging.editingId) : null
+      const bounds = stagingBoundsFor(editing, startMinutes, state.horizonCap)
+      const candidate: CandidateSchedule = {
+        id: state.staging.editingId,
+        activity: { name: state.staging.cardName, path: [...state.staging.path] },
+        startMinutes,
+        durationMinutes,
+      }
+      if (!validateSchedule(candidate, state.activities, bounds).ok) return state
+      return { ...state, staging: { ...state.staging, startMinutes, durationMinutes } }
     }
 
     case 'resizeStagingStart': {

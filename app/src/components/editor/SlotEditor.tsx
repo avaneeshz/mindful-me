@@ -9,7 +9,9 @@ import {
   SLOT_MINUTES,
 } from '@/domain/slots'
 import { isWindowFull, maxContiguousDuration } from '@/domain/scheduling'
-import { nextMorningLabel, windowBoundsFor } from '@/domain/windowAxis'
+import { nextMorningLabel } from '@/domain/windowAxis'
+import { stagingBoundsFor } from '@/domain/stagingRange'
+import type { ScheduledActivity } from '@/domain/types'
 import { localDateISO } from '@/lib/localTime'
 import { isStagingComplete, type BoardAction, type BoardState } from '@/state/boardReducer'
 import { useDismissedActivities } from '@/state/dismissedActivities'
@@ -50,6 +52,8 @@ interface SlotEditorProps {
    * re-trigger its load effect continuously.
    */
   viewedDate: Date
+  /** What is logged on the days around the page that it doesn't hold (see `useBoard().nearbyActivities`). */
+  nearbyActivities?: () => ScheduledActivity[]
   /** Bug B — drives the selected activity's "not yet synced" / "sync failed" badge; see `ActivitySummary`. */
   syncQueue: SyncQueue
   /** The one Edit-mode toggle for the whole screen (owned by `AuthedApp`): while on, the tile row edits tiles and activities in place. */
@@ -77,6 +81,7 @@ export function SlotEditor({
   dispatch,
   nowSlot,
   viewedDate,
+  nearbyActivities,
   onOpenReflectionNote,
   syncQueue,
   editMode,
@@ -127,7 +132,7 @@ export function SlotEditor({
         activities,
         staging.startMinutes,
         staging.editingId,
-        windowBoundsFor(staging.editingId ? activities.find((a) => a.id === staging.editingId) : null, state.horizonCap),
+        stagingBoundsFor(staging.editingId ? activities.find((a) => a.id === staging.editingId) : null, staging.startMinutes, state.horizonCap),
       )
     : 0
   // A slot reads as "full" once nothing new could start anywhere within it —
@@ -292,6 +297,9 @@ export function SlotEditor({
         staging={staging}
         activities={activities}
         horizonCap={state.horizonCap}
+        pageDateISO={localDateISO(viewedDate)}
+        nearbyActivities={staging.cardName ? nearbyActivities?.() : undefined}
+        onSetRange={(startMinutes, durationMinutes) => dispatch({ type: 'setStagingRange', startMinutes, durationMinutes })}
         maxDuration={maxDuration}
         canCommit={canCommit}
         onPickOption={(level, value) => dispatch({ type: 'pickOption', level, value })}
