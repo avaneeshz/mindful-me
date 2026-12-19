@@ -1,8 +1,10 @@
 import { useEffect, useId, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { AlignLeft, Check, ChevronDown, ChevronUp, Clock, Hash, ListChecks, Pencil, Plus, Trash2, X, type LucideIcon } from 'lucide-react'
+import { AlignLeft, Check, Clock, Hash, ListChecks, Pencil, Plus, Trash2, X, type LucideIcon } from 'lucide-react'
 import { Chip, chipVariants } from '@/components/ui/chip'
 import { Button } from '@/components/ui/button'
+import { DragHandle } from '@/components/ui/DragHandle'
+import type { ListReorder } from '@/components/ui/useListReorder'
 import {
   HEADER_BUTTON_CATEGORIES,
   MAX_GROUP_NAME_LENGTH,
@@ -193,31 +195,30 @@ function CategoryNameForm({
 
 /**
  * A category's name above its row. Always visible; in Edit mode it also carries
- * rename, move up / down and delete — all plain taps, so none of it depends on
- * dragging or hovering.
+ * a grip to drag the whole category to a new place (or move it with the arrow
+ * keys while the grip is focused), rename and delete — none of it hover-only.
  */
 export function CategoryHeading({
   group,
   groups,
   buttonCount,
-  index,
   count,
   editMode,
   headingId,
+  handle,
   onRename,
-  onMove,
   onDelete,
   noun = 'button',
 }: {
   group: HeaderButtonGroup
   groups: readonly HeaderButtonGroup[]
   buttonCount: number
-  index: number
   count: number
   editMode: boolean
   headingId: string
+  /** The category's drag handle (`useListReorder`); shown in Edit mode when there is more than one category. */
+  handle?: ReturnType<ListReorder['handleProps']>
   onRename: (name: string) => void
-  onMove: (direction: -1 | 1) => void
   onDelete: () => void
   /** What the category holds, for the delete confirmation: "button", "tile". */
   noun?: string
@@ -244,6 +245,7 @@ export function CategoryHeading({
 
   return (
     <div className="flex flex-wrap items-center gap-xs">
+      {editMode && handle && count > 1 && <DragHandle label={group.name} handle={handle} className="-ml-xs size-[24px] rounded-full" />}
       <h2 id={headingId} className="text-nano font-bold uppercase tracking-tag text-ink-dim">
         {group.name}
       </h2>
@@ -251,24 +253,6 @@ export function CategoryHeading({
         <span className="flex items-center gap-[2px]">
           <button type="button" aria-label={`Rename ${group.name}`} onClick={() => setRenaming(true)} className={iconButtonClass}>
             <Pencil aria-hidden="true" className="size-[12px]" />
-          </button>
-          <button
-            type="button"
-            aria-label={`Move ${group.name} up`}
-            disabled={index === 0}
-            onClick={() => onMove(-1)}
-            className={iconButtonClass}
-          >
-            <ChevronUp aria-hidden="true" className="size-[14px]" />
-          </button>
-          <button
-            type="button"
-            aria-label={`Move ${group.name} down`}
-            disabled={index === count - 1}
-            onClick={() => onMove(1)}
-            className={iconButtonClass}
-          >
-            <ChevronDown aria-hidden="true" className="size-[14px]" />
           </button>
           {count > 1 && (
             <button

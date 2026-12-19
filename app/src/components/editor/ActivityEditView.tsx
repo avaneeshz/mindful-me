@@ -13,7 +13,6 @@ import {
   childrenOf,
   isSiblingNameTaken,
   isTopLevelNameTaken,
-  moveInOrder,
   type ActivityRow,
   type LiveTile,
 } from '@/domain/pickerHierarchy'
@@ -153,14 +152,7 @@ export function ActivityEditView({
           }
           colorFor={(row) => effectiveActivityColor(rows, tiles, row.id)}
           onOpen={onOpen}
-          onMove={(id, direction) => {
-            const next = moveInOrder(
-              visible.map((r) => r.id),
-              id,
-              direction,
-            )
-            if (next) activities.reorder(next)
-          }}
+          onReorder={activities.reorder}
           onHide={activities.hideActivity}
         />
         <AddNameRow

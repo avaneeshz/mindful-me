@@ -295,14 +295,7 @@ export function HeaderBar({
             onAddGroup={addGroup}
             onRenameGroup={renameGroup}
             onDeleteGroup={deleteGroup}
-            onMoveGroup={(group, direction) => {
-              const ids = groups.map((g) => g.id)
-              const from = ids.indexOf(group.id)
-              const to = from + direction
-              if (from === -1 || to < 0 || to >= ids.length) return
-              ;[ids[from], ids[to]] = [ids[to]!, ids[from]!]
-              reorderGroups(ids)
-            }}
+            onReorderGroups={reorderGroups}
             transfer={buttonTransfer}
             renderButton={(button) =>
               button.category === 'notes' ? (

@@ -1,5 +1,4 @@
-import { ArrowLeft, ArrowRight, Pencil, Trash2 } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { Pencil, Trash2 } from 'lucide-react'
 import { colorTintStyle } from '@/components/ui/colorStyles'
 import { REORDER_ITEM_ATTR, useSelectableReorder } from '@/components/ui/useSelectableReorder'
 import { moveInOrder, type ActivityRow } from '@/domain/pickerHierarchy'
@@ -14,9 +13,8 @@ const badge =
 /**
  * A tile's activities as square cards, laid out like the tile row. Tap a card
  * to select it, then drag to reorder (the same select-and-drag the tiles and
- * header buttons use). Selecting one card also offers Move earlier / later —
- * the tap equivalent of dragging. The pencil opens that activity's editor; the
- * bin hides it.
+ * header buttons use). From the keyboard, select a card, then the arrow keys
+ * move it. The pencil opens that activity's editor; the bin hides it.
  */
 export function ActivityCardGrid({
   rows,
@@ -44,11 +42,8 @@ export function ActivityCardGrid({
 
   const ordered = (lanes[0]?.buttonIds ?? []).flatMap((id) => byId.get(id) ?? [])
   const orderedIds = ordered.map((r) => r.id)
-  const single = selectedIds.length === 1 ? selectedIds[0]! : null
-  const position = single ? orderedIds.indexOf(single) : -1
-  const move = (delta: -1 | 1) => {
-    if (!single) return
-    const next = moveInOrder(orderedIds, single, delta)
+  const move = (id: string, delta: -1 | 1) => {
+    const next = moveInOrder(orderedIds, id, delta)
     if (next) onReorder(next)
   }
 
@@ -84,6 +79,13 @@ export function ActivityCardGrid({
                   onClick={(event) => {
                     if (event.detail === 0) toggleSelected(row.id)
                   }}
+                  onKeyDown={(event) => {
+                    if (selectedIds.length !== 1 || !selected) return
+                    const delta = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : 0
+                    if (delta === 0) return
+                    event.preventDefault()
+                    move(row.id, delta)
+                  }}
                   className={cn(
                     'relative flex aspect-square w-full cursor-pointer flex-col items-center justify-center gap-sm overflow-hidden',
                     'rounded-lg border bg-bg p-sm transition-colors hover:border-ink',
@@ -111,21 +113,6 @@ export function ActivityCardGrid({
         })}
       </div>
 
-      {single && (
-        <div {...{ [REORDER_ITEM_ATTR]: '' }} role="group" aria-label="Position" className="flex items-center justify-between gap-sm">
-          <span className="text-caption text-ink-dim">
-            {byId.get(single)?.name} · {position + 1} of {orderedIds.length}
-          </span>
-          <span className="flex items-center gap-xs">
-            <Button type="button" variant="outline" aria-label="Move earlier" disabled={position <= 0} onClick={() => move(-1)}>
-              <ArrowLeft aria-hidden="true" className="size-[14px]" />
-            </Button>
-            <Button type="button" variant="outline" aria-label="Move later" disabled={position === orderedIds.length - 1} onClick={() => move(1)}>
-              <ArrowRight aria-hidden="true" className="size-[14px]" />
-            </Button>
-          </span>
-        </div>
-      )}
     </div>
   )
 }

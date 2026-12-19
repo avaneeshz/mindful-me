@@ -34,7 +34,7 @@ import {
   groupOfCard,
   isCardGroupsEqual,
   MAX_CARD_GROUPS,
-  moveCardGroup,
+  reorderCardGroups,
   moveCardToGroup,
   normalizeCardGroups,
   renameCardGroup,
@@ -268,7 +268,8 @@ export function useReflectionCards() {
     (id: string, moveToId?: string) => commitGroups(deleteCardGroup(snapshot.groups, id, moveToId)),
     [commitGroups],
   )
-  const moveGroup = useCallback((id: string, delta: -1 | 1) => commitGroups(moveCardGroup(snapshot.groups, id, delta)), [commitGroups])
+  /** Every category's id in the new order, after a category was dragged. */
+  const reorderGroups = useCallback((orderedIds: string[]) => commitGroups(reorderCardGroups(snapshot.groups, orderedIds)), [commitGroups])
 
   /**
    * Adds a tile of the account's own, with a name and an optional picture
@@ -366,7 +367,7 @@ export function useReflectionCards() {
     addGroup,
     renameGroup,
     deleteGroup,
-    moveGroup,
+    reorderGroups,
     hideCard,
     restoreCard,
     addCard, canAddCard: snap.custom.length < MAX_CUSTOM_CARDS,
