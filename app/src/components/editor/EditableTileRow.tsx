@@ -21,8 +21,7 @@ const LANE = 'tiles'
  * (top-right). Tap a tile to select it (it wobbles, "I can be moved"), tap
  * more to add them, then drag to reorder — the same select-and-drag the header
  * buttons and State Tiles use. The pencil opens the tile's editor as a popover
- * (sheet on a phone), where Move earlier / later is the tap alternative to
- * dragging. Nothing about logging happens here. The bin hides a tile; hidden
+ * (sheet on a phone). Nothing about logging happens here. The bin hides a tile; hidden
  * tiles are restored from Settings → Hidden items.
  * Works entirely through `usePickerData` (the hooks), never the API.
  */

@@ -134,14 +134,7 @@ export function TileButtonsPanel({
             onAddGroup={(name) => addGroup(name, card)}
             onRenameGroup={renameGroup}
             onDeleteGroup={deleteGroup}
-            onMoveGroup={(group, direction) => {
-              const ids = board.groups.map((g) => g.id)
-              const from = ids.indexOf(group.id)
-              const to = from + direction
-              if (from === -1 || to < 0 || to >= ids.length) return
-              ;[ids[from], ids[to]] = [ids[to]!, ids[from]!]
-              reorderGroups(ids)
-            }}
+            onReorderGroups={reorderGroups}
             transfer={buttonTransfer}
             tileCard={card}
             renderButton={(button) =>

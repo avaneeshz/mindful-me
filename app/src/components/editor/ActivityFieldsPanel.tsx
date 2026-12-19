@@ -1,13 +1,14 @@
 import { useState, type ReactNode } from 'react'
-import { ChevronDown, ChevronUp, ListChecks, Loader2, Pencil, RotateCcw, StickyNote, Trash2 } from 'lucide-react'
+import { ListChecks, Loader2, Pencil, RotateCcw, StickyNote, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { AddNameRow, RowIconButton } from '@/components/editor/ActivityRows'
 import { InlineNameForm } from '@/components/editor/InlineNameForm'
+import { DragHandle } from '@/components/ui/DragHandle'
+import { useListReorder, type ListReorder } from '@/components/ui/useListReorder'
 import {
   fieldsForActivity,
   isFieldLabelTaken,
   isOptionLabelTaken,
-  moveId,
   rootActivityId,
   validateFieldLabel,
   type ActivityField,
@@ -28,8 +29,8 @@ const ROW = 'flex items-center gap-xs rounded-md border border-line-soft bg-bg p
  * edit their options or hide them like any other.
  *
  * Hiding never erases anything: past entries keep what they recorded, and a
- * hidden note, field or option can be restored. Reordering is up / down
- * buttons — the tap equivalent any drag would need. A subtype has no fields
+ * hidden note, field or option can be restored. Reorder by dragging a row's
+ * grip (or focusing it and using the arrow keys). A subtype has no fields
  * of its own; it points to its parent's.
  */
 export function ActivityFieldsPanel({
@@ -50,6 +51,14 @@ export function ActivityFieldsPanel({
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameError, setRenameError] = useState<string | null>(null)
   const [showHidden, setShowHidden] = useState(false)
+  const all = fieldsForActivity(data.fields, rows, activity.id, { includeHidden: true })
+  const shown = all.filter((f) => !f.hidden)
+  const hidden = all.filter((f) => f.hidden)
+  const list = useListReorder({
+    ids: shown.map((f) => f.id),
+    enabled: rootId === activity.id,
+    onReorder: (orderedIds) => data.reorderFields(activity.id, orderedIds),
+  })
 
   if (rootId !== activity.id) {
     return (
@@ -65,10 +74,8 @@ export function ActivityFieldsPanel({
     )
   }
 
-  const all = fieldsForActivity(data.fields, rows, activity.id, { includeHidden: true })
-  const shown = all.filter((f) => !f.hidden)
-  const hidden = all.filter((f) => f.hidden)
-  const shownIds = shown.map((f) => f.id)
+  const byId = new Map(shown.map((f) => [f.id, f]))
+  const ordered = list.order.flatMap((id) => byId.get(id) ?? [])
 
   function rename(field: ActivityField, label: string) {
     const result = data.renameField(field.id, label)
@@ -100,8 +107,16 @@ export function ActivityFieldsPanel({
       )}
 
       <ul className="flex flex-col gap-xs">
-        {shown.map((field, index) => (
-          <li key={field.id} className="flex flex-col gap-xs">
+        {ordered.map((field) => {
+          const moving = list.rowProps(field.id)
+          return (
+          <li
+            key={field.id}
+            ref={moving.ref}
+            style={moving.style}
+            data-dragging={moving['data-dragging']}
+            className={cn('flex flex-col gap-xs rounded-md', list.draggingId === field.id && 'shadow-elevation-2')}
+          >
             {renamingId === field.id ? (
               <InlineNameForm
                 initial={field.label}
@@ -113,7 +128,8 @@ export function ActivityFieldsPanel({
                 }}
               />
             ) : (
-              <div className={ROW}>
+              <div className={cn(ROW, shown.length > 1 && 'pl-xs')}>
+                {shown.length > 1 && <DragHandle label={field.label} handle={list.handleProps(field.id)} />}
                 <FieldIcon kind={field.kind} />
                 <div className="min-w-0 flex-1">
                   <span className="block truncate text-body font-semibold text-ink">{field.label}</span>
@@ -131,26 +147,6 @@ export function ActivityFieldsPanel({
                     <ListChecks aria-hidden="true" className="size-[14px]" />
                   </RowIconButton>
                 )}
-                <RowIconButton
-                  label={`Move ${field.label} up`}
-                  disabled={index === 0}
-                  onClick={() => {
-                    const next = moveId(shownIds, field.id, -1)
-                    if (next) data.reorderFields(activity.id, next)
-                  }}
-                >
-                  <ChevronUp aria-hidden="true" className="size-[14px]" />
-                </RowIconButton>
-                <RowIconButton
-                  label={`Move ${field.label} down`}
-                  disabled={index === shown.length - 1}
-                  onClick={() => {
-                    const next = moveId(shownIds, field.id, 1)
-                    if (next) data.reorderFields(activity.id, next)
-                  }}
-                >
-                  <ChevronDown aria-hidden="true" className="size-[14px]" />
-                </RowIconButton>
                 <RowIconButton label={`Hide ${field.label}`} onClick={() => data.setFieldHidden(field.id, true)}>
                   <Trash2 aria-hidden="true" className="size-[14px]" />
                 </RowIconButton>
@@ -158,7 +154,8 @@ export function ActivityFieldsPanel({
             )}
             {field.kind === 'multiselect' && openId === field.id && <OptionsEditor field={field} data={data} />}
           </li>
-        ))}
+          )
+        })}
       </ul>
 
       {adding ? (
@@ -246,22 +243,18 @@ function OptionsEditor({ field, data }: { field: ActivityField; data: UseActivit
   const ordered = [...field.options].sort((a, b) => a.sortOrder - b.sortOrder || a.label.localeCompare(b.label))
   const shown = ordered.filter((o) => !o.hidden)
   const hidden = ordered.filter((o) => o.hidden)
-  const shownIds = shown.map((o) => o.id)
+  const list = useListReorder({ ids: shown.map((o) => o.id), onReorder: (orderedIds) => data.reorderOptions(field.id, orderedIds) })
+  const byId = new Map(shown.map((o) => [o.id, o]))
   return (
     <div className="flex flex-col gap-xs border-l border-line-soft pl-md" role="group" aria-label={`Options for ${field.label}`}>
       {shown.length === 0 && <p className="text-caption text-ink-dim">No options yet. Add the first one below.</p>}
       <ul className="flex flex-col gap-xs">
-        {shown.map((option, index) => (
+        {list.order.flatMap((id) => byId.get(id) ?? []).map((option) => (
           <OptionRow
             key={option.id}
             field={field}
             option={option}
-            index={index}
-            count={shown.length}
-            onMove={(direction) => {
-              const next = moveId(shownIds, option.id, direction)
-              if (next) data.reorderOptions(field.id, next)
-            }}
+            list={shown.length > 1 ? list : null}
             data={data}
           />
         ))}
@@ -293,23 +286,21 @@ function OptionsEditor({ field, data }: { field: ActivityField; data: UseActivit
 function OptionRow({
   field,
   option,
-  index,
-  count,
-  onMove,
+  list,
   data,
 }: {
   field: ActivityField
   option: ActivityFieldOption
-  index: number
-  count: number
-  onMove: (direction: -1 | 1) => void
+  /** The options' reorder; null when there is only one, so nothing to move. */
+  list: ListReorder | null
   data: UseActivityFieldsResult
 }) {
   const [renaming, setRenaming] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const moving = list?.rowProps(option.id)
   if (renaming) {
     return (
-      <li>
+      <li ref={moving?.ref}>
         <InlineNameForm
           initial={option.label}
           error={error}
@@ -329,16 +320,16 @@ function OptionRow({
     )
   }
   return (
-    <li className={ROW}>
+    <li
+      ref={moving?.ref}
+      style={moving?.style}
+      data-dragging={moving?.['data-dragging']}
+      className={cn(ROW, list && 'pl-xs', list?.draggingId === option.id && 'shadow-elevation-2')}
+    >
+      {list && <DragHandle label={option.label} handle={list.handleProps(option.id)} />}
       <span className="min-w-0 flex-1 truncate text-body text-ink">{option.label}</span>
       <RowIconButton label={`Rename ${option.label}`} onClick={() => setRenaming(true)}>
         <Pencil aria-hidden="true" className="size-[14px]" />
-      </RowIconButton>
-      <RowIconButton label={`Move ${option.label} up`} disabled={index === 0} onClick={() => onMove(-1)}>
-        <ChevronUp aria-hidden="true" className="size-[14px]" />
-      </RowIconButton>
-      <RowIconButton label={`Move ${option.label} down`} disabled={index === count - 1} onClick={() => onMove(1)}>
-        <ChevronDown aria-hidden="true" className="size-[14px]" />
       </RowIconButton>
       <RowIconButton label={`Hide ${option.label}`} onClick={() => data.setOptionHidden(field.id, option.id, true)}>
         <Trash2 aria-hidden="true" className="size-[14px]" />

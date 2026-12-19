@@ -141,11 +141,12 @@ describe('HeaderBar edit mode (HEADER-CUSTOM-1)', () => {
     expect(html).not.toMatch(/aria-label="Delete /)
   })
 
-  it('edit mode gives each category tap controls to rename and move it — nothing relies on dragging', () => {
+  it('edit mode gives each category a rename control, and no up / down arrows (categories are dragged by a grip)', () => {
     const html = render(true)
     expect(html).toContain('aria-label="Rename Buttons"')
-    expect(html).toContain('aria-label="Move Buttons up"')
-    expect(html).toContain('aria-label="Move Buttons down"')
+    expect(html).not.toMatch(/aria-label="Move Buttons (up|down)"/)
+    // One category has nowhere to move, so it shows no grip either.
+    expect(html).not.toContain('aria-label="Reorder Buttons')
     // The only category can't be deleted — a button always needs somewhere to live.
     expect(html).not.toContain('aria-label="Delete Buttons"')
   })

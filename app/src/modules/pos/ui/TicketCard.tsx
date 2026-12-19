@@ -1,12 +1,23 @@
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import type { CSSProperties, KeyboardEvent, PointerEvent } from 'react'
+import { DragHandle } from '@/components/ui/DragHandle'
 import { cn } from '@/lib/utils'
 import { ticketKey } from '../domain/labels'
 import type { PosStage, PosTicket } from '../domain/types'
 
+/** What the board's drag engine hands a card: the card itself moves, the grip starts the drag. */
+export interface TicketDrag {
+  ref: (el: HTMLElement | null) => void
+  style: CSSProperties
+  dragging: boolean
+  onHandlePointerDown: (event: PointerEvent<HTMLElement>) => void
+  handleStyle: CSSProperties
+}
+
 /**
  * A ticket on the board shows only its id, title and type of work; everything
- * else is in the dialog. Dragging is the mouse shortcut — the arrow buttons are
- * the tap/keyboard way to do the same move (always visible on touch).
+ * else is in the dialog. Drag the grip — mouse or finger — to another stage.
+ * Only the grip starts a drag, so swiping across the stages still scrolls.
+ * With the grip focused, the left / right arrow keys move the ticket one stage.
  */
 export function TicketCard({
   ticket,
@@ -15,10 +26,9 @@ export function TicketCard({
   previous,
   next,
   busy,
+  drag,
   onOpen,
   onMove,
-  onDragStart,
-  onDragEnd,
 }: {
   ticket: PosTicket
   prefix: string
@@ -26,28 +36,27 @@ export function TicketCard({
   previous: PosStage | null
   next: PosStage | null
   busy: boolean
+  drag: TicketDrag
   onOpen: () => void
   onMove: (stage: PosStage) => void
-  onDragStart: () => void
-  onDragEnd: () => void
 }) {
   const key = ticketKey(prefix, ticket.number)
-  const arrow =
-    'flex size-[28px] items-center justify-center rounded-sm text-ink-dim transition-opacity hover:bg-ink/10 hover:text-ink disabled:opacity-30 ' +
-    'hoverable:opacity-0 hoverable:group-hover:opacity-100 hoverable:group-focus-within:opacity-100'
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    const target = event.key === 'ArrowLeft' ? previous : event.key === 'ArrowRight' ? next : undefined
+    if (target === undefined) return
+    event.preventDefault()
+    if (target && !busy) onMove(target)
+  }
   return (
     <article
-      draggable={!busy}
+      ref={drag.ref}
+      style={drag.style}
+      data-dragging={drag.dragging ? '' : undefined}
       aria-busy={busy}
-      onDragStart={(event) => {
-        event.dataTransfer.effectAllowed = 'move'
-        event.dataTransfer.setData('text/plain', ticket.id)
-        onDragStart()
-      }}
-      onDragEnd={onDragEnd}
       className={cn(
-        'group rounded-md border border-line bg-surface shadow-elevation-1 transition-colors hover:border-ink',
+        'group relative rounded-md border border-line bg-surface shadow-elevation-1 transition-colors hover:border-ink',
         busy && 'opacity-60',
+        drag.dragging && 'border-ink shadow-elevation-2',
       )}
     >
       <button
@@ -58,28 +67,16 @@ export function TicketCard({
         <span className="block font-mono text-caption font-semibold text-ink-dim">{key}</span>
         <span className="mt-xs line-clamp-3 block text-entry-name font-medium text-ink">{ticket.title}</span>
       </button>
-      <div className="flex items-center justify-between gap-sm px-md pb-sm">
+      <div className="flex items-center justify-between gap-sm pb-sm pl-md pr-xs">
         <span className="truncate rounded-full border border-line px-sm py-xs text-caption text-ink-dim">{workTypeName}</span>
-        <span className="flex shrink-0 items-center">
-          <button
-            type="button"
-            className={arrow}
-            disabled={!previous || busy}
-            aria-label={previous ? `Move ${key} back to ${previous.name}` : `${key} is in the first stage`}
-            onClick={() => previous && onMove(previous)}
-          >
-            <ChevronLeft aria-hidden="true" className="size-[16px]" />
-          </button>
-          <button
-            type="button"
-            className={arrow}
-            disabled={!next || busy}
-            aria-label={next ? `Move ${key} forward to ${next.name}` : `${key} is in the last stage`}
-            onClick={() => next && onMove(next)}
-          >
-            <ChevronRight aria-hidden="true" className="size-[16px]" />
-          </button>
-        </span>
+        {(previous || next) && (
+          <DragHandle
+            verb="Move"
+            label={`${key} to another stage`}
+            disabled={busy}
+            handle={{ onPointerDown: drag.onHandlePointerDown, onKeyDown, style: drag.handleStyle }}
+          />
+        )}
       </div>
     </article>
   )

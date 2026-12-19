@@ -116,6 +116,8 @@ A native app would rebuild these gestures (Reanimated + Gesture Handler) on top 
 
 **Approved exception (2026-10-06):** reordering header buttons in Edit mode (`components/ui/usePointerReorder.ts`, used by `HeaderBar.tsx`) is drag-only — mouse on PC, finger on iPad. The product owner explicitly declined a tap alternative (no move arrows). It uses Pointer Events rather than HTML5 drag-and-drop, so it already works on touch; the order logic itself is pure (`domain/headerButtons.ts`: `moveId`, `orderAfterGroupReorder`). Revisit if keyboard or switch-access reordering is ever needed.
 
+**Extended (2026-12-19):** every reorder in the classic UI is now drag-only — no up / down or left / right move arrows anywhere (product owner's request). Lists (header, tile-button and State Tile categories, subtypes, notes & fields, field options, POS categories / stages / types of work) are dragged by a grip (`components/ui/useListReorder.ts` + `components/ui/DragHandle.tsx`, the same Pointer Events engine); POS tickets are dragged by their grip onto another stage. Each grip is focusable and the arrow keys move its row one place, so keyboard reordering still works without on-screen arrows. Activity cards in a tile's editor move with the arrow keys once selected.
+
 ### MR-10 · P1 · In-app account deletion
 
 No account-deletion flow exists (no UI, RPC or edge function). **Both the App Store and Google Play require in-app account deletion** for any app with account creation, and GDPR requires it too.

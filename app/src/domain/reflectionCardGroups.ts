@@ -145,6 +145,14 @@ export function moveCardGroup(groups: readonly CardGroup[], id: string, delta: -
   return next
 }
 
+/** The categories in `orderedIds`' order; any category it leaves out keeps its place after them. */
+export function reorderCardGroups(groups: readonly CardGroup[], orderedIds: readonly string[]): CardGroup[] {
+  const byId = new Map(groups.map((g) => [g.id, g]))
+  const placed = orderedIds.flatMap((id) => byId.get(id) ?? [])
+  const placedIds = new Set(placed.map((g) => g.id))
+  return [...placed, ...groups.filter((g) => !placedIds.has(g.id))]
+}
+
 /** The shape the shared category controls (heading, add-category form, name rules) take. */
 export function asCategoryGroups(groups: readonly CardGroup[]): HeaderButtonGroup[] {
   return groups.map((g, index) => ({ id: g.id, name: g.name, sortOrder: index }))

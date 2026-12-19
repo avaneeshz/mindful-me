@@ -60,8 +60,8 @@ export interface PointerReorder {
  * keeping their order, and they land side by side. Pressing and dragging a
  * button that is NOT selected selects just it first (`onDragStart`).
  *
- * Dragging is the fast way, never the only way: every move it can make is also
- * offered as a tap ("Move to…") by the caller.
+ * Presses that start on a drag handle inside an item (see `useListReorder`)
+ * work the same way: the item, not the handle, is what moves.
  */
 export function usePointerReorder({
   lanes,
@@ -216,7 +216,8 @@ export function usePointerReorder({
       onPointerDown: (event: PointerEvent<HTMLElement>) => {
         if (!enabled || event.button !== 0) return
         if ((event.target as HTMLElement).closest('[data-reorder-ignore]')) return
-        const r = event.currentTarget.getBoundingClientRect()
+        // Measured from the item itself, not the pressed element: a press can start on a handle inside it.
+        const r = (nodes.current.get(id) ?? event.currentTarget).getBoundingClientRect()
         stateRef.current = {
           id,
           ids: [id],
