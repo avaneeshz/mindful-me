@@ -60,3 +60,33 @@ export function fullDayChecklist(
   const byKey = new Map(existing.map((entry) => [entry.itemKey, entry]))
   return items.map((item) => byKey.get(item.key) ?? emptyCompletion(item.key, localDate))
 }
+
+/**
+ * A day's read from the server, merged with what's on screen: the server wins for every item,
+ * except items ticked (or noted) while the read was on its way — the read was taken before that
+ * change, so the screen's copy is the newer one.
+ */
+export function mergeServerDay(
+  local: readonly SupplementCompletion[],
+  server: readonly SupplementCompletion[],
+  touchedDuringRead: ReadonlySet<SupplementItemKey>,
+): SupplementCompletion[] {
+  return [
+    ...server.filter((entry) => !touchedDuringRead.has(entry.itemKey)),
+    ...local.filter((entry) => touchedDuringRead.has(entry.itemKey)),
+  ]
+}
+
+/** Days' touched items, keyed by `checklist button id : YYYY-MM-DD`. */
+export type ChecklistDays = Readonly<Record<string, readonly SupplementCompletion[]>>
+
+/** Replaces (or, with `entry` undefined, removes) one item on ONE day — never on any other day. */
+export function putDayCompletion(
+  days: ChecklistDays,
+  dayKey: string,
+  itemKey: SupplementItemKey,
+  entry: SupplementCompletion | undefined,
+): ChecklistDays {
+  const rest = (days[dayKey] ?? []).filter((e) => e.itemKey !== itemKey)
+  return { ...days, [dayKey]: entry ? [...rest, entry] : rest }
+}

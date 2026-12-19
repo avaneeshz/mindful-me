@@ -19,7 +19,7 @@ describe('ChecklistButton', () => {
     expect(html).toContain('aria-expanded="false"')
     // Local-only (no backend configured in tests): nothing has been touched
     // yet for this day, so every one of the 7 configured items renders unchecked.
-    expect(html).toContain('aria-label="Supplements, 0 of 7 taken"')
+    expect(html).toContain('aria-label="Supplements, 0 of 7 done"')
     // The face of the button shows the same count after the name.
     expect(html).toContain('>0/7<')
   })
@@ -49,12 +49,12 @@ describe('ChecklistButton', () => {
     expect(triggerButton).toContain('Supplements')
     expect(triggerButton).not.toContain('<svg')
     // The count also reaches assistive tech.
-    expect(html).toContain('aria-label="Supplements, 0 of 7 taken"')
+    expect(html).toContain('aria-label="Supplements, 0 of 7 done"')
   })
 
   it('names itself correctly (0 of 0) for a checklist with no configured items', () => {
     const emptyButton = { ...SUPPLEMENTS_BUTTON, id: 'empty-checklist', checklistItems: [] }
     const html = renderToStaticMarkup(<ChecklistButton button={emptyButton} viewedDate={VIEWED_DATE} />)
-    expect(html).toContain(`aria-label="${emptyButton.label}, 0 of 0 taken"`)
+    expect(html).toContain(`aria-label="${emptyButton.label}, 0 of 0 done"`)
   })
 })

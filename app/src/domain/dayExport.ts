@@ -21,14 +21,17 @@
  * real calendar day.
  */
 import { formatDuration } from './quickLog'
-import { formatActivityRange } from './slots'
+import { formatActivityRange, formatMinutes } from './slots'
 import {
   DISPLAY_BUTTONS,
   displayButtonQuickLogName,
   formatDisplayValue,
+  formatValueForUnit,
   type DisplayButtonKey,
 } from './displayButtons'
 import { formatEntryTypes, formatNoteTimestamp, noteButtonLabel, type NoteEntry } from './notes'
+import type { HeaderButtonConfig } from './headerButtons'
+import { fullDayChecklist, type SupplementCompletion } from './supplements'
 import { localDateISO } from '@/lib/localTime'
 import { hasFieldValues, recordedFields, type ActivityField } from './activityFields'
 import type { ActivityList, ScheduledActivity } from './types'
@@ -41,7 +44,12 @@ export interface ExportReflectionEntry {
 
 export interface ExportActivity {
   id: string
+  /** The catalog card name, or "Marker" for a flag-only marker (no activity, just a protective response). */
   name: string
+  /** True for a flag-only marker — a moment, not a span of time. */
+  isMarker: boolean
+  /** True once the activity has been marked done (the timeline's tick). */
+  done: boolean
   /** Drill-down breadcrumb, already joined for display (e.g. "Oiling · Body"), or `null` for a flat card. */
   pathLabel: string | null
   timeRangeLabel: string
@@ -57,6 +65,12 @@ export interface ExportActivity {
    * are not printed. `null` keeps the original fixed layout (older entries, or fields not available).
    */
   customFields: ExportField[] | null
+  /**
+   * What was recorded through the activity's header-button fields — the second text note (Sleep's
+   * "Dreams" by default) and every multiple-select field ("How was your sleep?") — under their own
+   * titles. Empty when none were used.
+   */
+  buttonFields: ExportField[]
   reflections: ExportReflectionEntry[]
 }
 
@@ -80,6 +94,20 @@ export interface ExportDisplayValue {
   valueLabel: string
 }
 
+export interface ExportChecklistItem {
+  label: string
+  done: boolean
+  note: string | null
+}
+
+/** One checklist button's state for the day — every configured item, ticked or not. */
+export interface ExportChecklist {
+  label: string
+  doneCount: number
+  total: number
+  items: ExportChecklistItem[]
+}
+
 export interface DayExportData {
   /** e.g. "Friday, September 11, 2026" — device-locale, long form. */
   dateLabel: string
@@ -88,6 +116,8 @@ export interface DayExportData {
   activities: ExportActivity[]
   noteEntries: ExportNoteEntry[]
   displayValues: ExportDisplayValue[]
+  /** Checklists with at least one item ticked or noted that day. */
+  checklists: ExportChecklist[]
   /** True when every section above is empty — the renderer shows a calm "nothing logged" page instead of blank sections. */
   isEmpty: boolean
 }
@@ -117,6 +147,17 @@ export interface DayExportInput {
    * set".
    */
   localDisplayValues?: Partial<Record<DisplayButtonKey, number | null>>
+  /**
+   * Every header and State Tile button this frame has, hidden ones included. When given, the
+   * numbers section covers EVERY 'day_value' and 'activity' button (not only the built-in
+   * defaults), note entries are labelled with the frame's own button names, and checklists are
+   * exported. Omitted, the built-in default buttons are used.
+   */
+  headerButtons?: readonly HeaderButtonConfig[]
+  /** Each 'day_value' button's value for the day, keyed by its `daily_values.metric_key` (`HeaderButtonConfig.key`). */
+  dayValues?: Readonly<Record<string, number | null>>
+  /** Each 'checklist' button's touched items for the day, keyed by `HeaderButtonConfig.id`. */
+  checklistCompletions?: Readonly<Record<string, readonly SupplementCompletion[]>>
   /** Resolves a reflection card number to its display title (`data/reflectionCards.ts`, kept out of this pure module). */
   reflectionCardTitle: (card: number) => string
   /** The activity's own fields (hidden included) for an entry, or undefined when unavailable — see `ExportActivity.customFields`. */
@@ -139,60 +180,129 @@ function customFieldsFor(
   }))
 }
 
+/** The header-button fields an activity used that the fixed layout doesn't print — see `ExportActivity.buttonFields`. */
+function buttonFieldsFor(activity: ScheduledActivity, buttons: readonly HeaderButtonConfig[]): ExportField[] {
+  const own = buttons.find((b) => b.category === 'activity' && b.activityName !== null && b.activityName === activity.name)
+  const out: ExportField[] = []
+  if (activity.dreamsNote && activity.dreamsNote.trim()) {
+    const label = own?.noteFields.find((f) => f.fieldKind === 'text' && f.key === 'secondary')?.label ?? 'Dreams'
+    out.push({ label, value: activity.dreamsNote })
+  }
+  const fieldLabels = new Map<string, string>()
+  for (const button of buttons) for (const field of button.noteFields) fieldLabels.set(field.id, field.label)
+  for (const [fieldId, values] of Object.entries(activity.fieldSelections ?? {})) {
+    if (values.length === 0) continue
+    out.push({ label: fieldLabels.get(fieldId) ?? 'Selection', value: values.join(', ') })
+  }
+  return out
+}
+
+function isExportedActivity(a: ScheduledActivity): boolean {
+  if (a.name !== null) return a.durationMinutes > 0
+  // A flag-only marker is a logged protective response; an empty placeholder (no flag) is not.
+  return a.flags.length > 0
+}
+
 export function assembleDayExport(input: DayExportInput): DayExportData {
-  const dayActivities = input.activities
-    .filter((a) => a.durationMinutes > 0 && a.name !== null)
+  const buttons = input.headerButtons ?? null
+  const exported = input.activities
+    .filter(isExportedActivity)
     .slice()
     .sort((a, b) => a.startMinutes - b.startMinutes)
+  const dayActivities = exported.filter((a) => a.name !== null)
 
-  const activities: ExportActivity[] = dayActivities.map((a) => ({
-    id: a.id,
-    name: a.name as string,
-    pathLabel: a.path.length > 0 ? a.path.join(' · ') : null,
-    timeRangeLabel: formatActivityRange(a.startMinutes, a.durationMinutes),
-    durationLabel: formatDuration(a.durationMinutes),
-    quality: [...a.quality],
-    symptoms: [...a.symptoms],
-    flag: a.flags[0] ?? null,
-    notes: a.notes,
-    customFields: customFieldsFor(a, input.fieldsForActivity),
-    reflections: a.reflections.map((r) => ({
-      card: r.card,
-      title: input.reflectionCardTitle(r.card),
-      note: r.note,
-    })),
-  }))
+  const activities: ExportActivity[] = exported.map((a) => {
+    const isMarker = a.name === null
+    const customFields = customFieldsFor(a, input.fieldsForActivity)
+    return {
+      id: a.id,
+      name: a.name ?? 'Marker',
+      isMarker,
+      done: !isMarker && a.status === 'completed',
+      pathLabel: a.path.length > 0 ? a.path.join(' · ') : null,
+      timeRangeLabel: isMarker ? formatMinutes(a.startMinutes) : formatActivityRange(a.startMinutes, a.durationMinutes),
+      durationLabel: isMarker ? '' : formatDuration(a.durationMinutes),
+      quality: [...a.quality],
+      symptoms: [...a.symptoms],
+      flag: a.flags[0] ?? null,
+      // The activity's own note is always kept: printed in the fixed layout, or alongside the custom
+      // fields when none of them already holds the same text.
+      notes:
+        customFields && a.notes && customFields.some((f) => f.value === a.notes) ? null : a.notes,
+      customFields,
+      buttonFields: buttonFieldsFor(a, buttons ?? []),
+      reflections: a.reflections.map((r) => ({
+        card: r.card,
+        title: input.reflectionCardTitle(r.card),
+        note: r.note,
+      })),
+    }
+  })
 
+  const noteLabel = (key: string): string =>
+    buttons?.find((b) => b.category === 'notes' && b.key === key)?.label ?? noteButtonLabel(key)
   const noteEntries: ExportNoteEntry[] = input.noteEntries
     .slice()
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
     .map((entry) => ({
       id: entry.id,
-      buttonLabel: noteButtonLabel(entry.buttonKey),
+      buttonLabel: noteLabel(entry.buttonKey),
       entryType: entry.entryTypes.length > 0 ? formatEntryTypes(entry.entryTypes) : null,
       note: entry.note,
       timestampLabel: formatNoteTimestamp(new Date(entry.createdAt)),
     }))
 
-  const localDisplayValues = input.localDisplayValues ?? {}
+  const quickLogTotal = (name: string): number | null => {
+    // Computed from the SAME set the activities section shows above — not
+    // some separately-fetched total — so the number here always reconciles
+    // with what's listed in the Activities section.
+    const total = dayActivities.filter((a) => a.name === name).reduce((sum, a) => sum + a.durationMinutes, 0)
+    return total > 0 ? total : null
+  }
+
   const displayValues: ExportDisplayValue[] = []
-  for (const button of DISPLAY_BUTTONS) {
-    const quickLogName = displayButtonQuickLogName(button.key)
-    let raw: number | null
-    if (quickLogName) {
-      // Computed from the SAME set the activities section shows above — not
-      // some separately-fetched total — so the number here always reconciles
-      // with what's listed in the Activities section.
-      const total = dayActivities
-        .filter((a) => a.name === quickLogName)
-        .reduce((sum, a) => sum + a.durationMinutes, 0)
-      raw = total > 0 ? total : null
-    } else {
-      raw = localDisplayValues[button.key] ?? null
+  if (buttons) {
+    for (const button of buttons) {
+      if (button.category === 'activity') {
+        const raw = button.activityName ? quickLogTotal(button.activityName) : null
+        if (raw !== null) displayValues.push({ label: button.label, valueLabel: formatValueForUnit('min', null, raw) })
+      } else if (button.category === 'day_value') {
+        const raw = input.dayValues?.[button.key ?? button.id] ?? null
+        if (raw !== null) {
+          displayValues.push({
+            label: button.label,
+            valueLabel: formatValueForUnit(button.dayValueUnit ?? 'int', button.dayValueTarget, raw),
+          })
+        }
+      }
     }
-    if (raw !== null) {
-      displayValues.push({ label: button.label, valueLabel: formatDisplayValue(button.key, raw) })
+  } else {
+    const localDisplayValues = input.localDisplayValues ?? {}
+    for (const button of DISPLAY_BUTTONS) {
+      const quickLogName = displayButtonQuickLogName(button.key)
+      const raw = quickLogName ? quickLogTotal(quickLogName) : (localDisplayValues[button.key] ?? null)
+      if (raw !== null) {
+        displayValues.push({ label: button.label, valueLabel: formatDisplayValue(button.key, raw) })
+      }
     }
+  }
+
+  const checklists: ExportChecklist[] = []
+  for (const button of buttons ?? []) {
+    if (button.category !== 'checklist') continue
+    const touched = input.checklistCompletions?.[button.id] ?? []
+    const day = fullDayChecklist(button.checklistItems, localDateISO(input.viewedDate), touched)
+    if (!day.some((entry) => entry.done || entry.note.trim() !== '')) continue
+    checklists.push({
+      label: button.label,
+      doneCount: day.filter((entry) => entry.done).length,
+      total: day.length,
+      items: day.map((entry) => ({
+        label: button.checklistItems.find((item) => item.key === entry.itemKey)?.label ?? entry.itemKey,
+        done: entry.done,
+        note: entry.note.trim() ? entry.note : null,
+      })),
+    })
   }
 
   return {
@@ -201,6 +311,7 @@ export function assembleDayExport(input: DayExportInput): DayExportData {
     activities,
     noteEntries,
     displayValues,
-    isEmpty: activities.length === 0 && noteEntries.length === 0 && displayValues.length === 0,
+    checklists,
+    isEmpty: activities.length === 0 && noteEntries.length === 0 && displayValues.length === 0 && checklists.length === 0,
   }
 }

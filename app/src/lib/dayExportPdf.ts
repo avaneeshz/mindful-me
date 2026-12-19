@@ -63,6 +63,11 @@ function bodyLine(cursor: Cursor, text: string, opts: { color?: string; bold?: b
   cursor.y += lines.length * (size + 3)
 }
 
+/** "Label:  value" — without a second mark after a label that already ends in one ("How was your sleep?"). */
+function labelled(label: string, value: string): string {
+  return /[?:]$/.test(label.trim()) ? `${label.trim()}  ${value}` : `${label}:  ${value}`
+}
+
 function emptyNotice(cursor: Cursor, text: string): void {
   bodyLine(cursor, text, { color: INK_DIM })
   cursor.y += 6
@@ -85,7 +90,8 @@ function renderActivities(cursor: Cursor, data: DayExportData): void {
     cursor.doc.setFont('helvetica', 'normal')
     cursor.doc.setFontSize(10)
     cursor.doc.setTextColor(INK_DIM)
-    const rightLabel = `${activity.timeRangeLabel}  ·  ${activity.durationLabel}`
+    const timing = activity.durationLabel ? `${activity.timeRangeLabel}  ·  ${activity.durationLabel}` : activity.timeRangeLabel
+    const rightLabel = activity.done ? `Done  ·  ${timing}` : timing
     const rightWidth = cursor.doc.getTextWidth(rightLabel)
     cursor.doc.text(rightLabel, PAGE_WIDTH - MARGIN - rightWidth, cursor.y)
     cursor.y += 14
@@ -94,9 +100,14 @@ function renderActivities(cursor: Cursor, data: DayExportData): void {
       bodyLine(cursor, activity.pathLabel, { color: INK_DIM, size: 9.5 })
     }
 
-    if (activity.customFields) {
+    if (activity.isMarker) {
+      bodyLine(cursor, `Protective response:  ${activity.flag ?? '—'}`, { size: 9.5, color: INK_DIM })
+    } else if (activity.customFields) {
       for (const field of activity.customFields) {
-        bodyLine(cursor, `${field.label}:  ${field.value}`, { size: 9.5, color: INK_DIM })
+        bodyLine(cursor, labelled(field.label, field.value), { size: 9.5, color: INK_DIM })
+      }
+      if (activity.notes) {
+        bodyLine(cursor, `Notes: ${activity.notes}`, { size: 10 })
       }
     } else {
       const signalRows: [string, string][] = [
@@ -111,6 +122,10 @@ function renderActivities(cursor: Cursor, data: DayExportData): void {
       if (activity.notes) {
         bodyLine(cursor, `Notes: ${activity.notes}`, { size: 10 })
       }
+    }
+
+    for (const field of activity.buttonFields) {
+      bodyLine(cursor, labelled(field.label, field.value), { size: 9.5, color: INK_DIM })
     }
 
     if (activity.reflections.length > 0) {
@@ -172,6 +187,35 @@ function renderDisplayValues(cursor: Cursor, data: DayExportData): void {
   }
 }
 
+function renderChecklists(cursor: Cursor, data: DayExportData): void {
+  sectionHeading(cursor, 'Checklists')
+  if (data.checklists.length === 0) {
+    emptyNotice(cursor, 'Nothing was ticked for this day.')
+    return
+  }
+
+  for (const checklist of data.checklists) {
+    ensureSpace(cursor, 30)
+    cursor.doc.setFont('helvetica', 'bold')
+    cursor.doc.setFontSize(11.5)
+    cursor.doc.setTextColor(INK)
+    cursor.doc.text(checklist.label, MARGIN, cursor.y)
+    cursor.doc.setFont('helvetica', 'normal')
+    cursor.doc.setFontSize(10)
+    cursor.doc.setTextColor(INK_DIM)
+    const count = `${checklist.doneCount} of ${checklist.total} done`
+    cursor.doc.text(count, PAGE_WIDTH - MARGIN - cursor.doc.getTextWidth(count), cursor.y)
+    cursor.y += 14
+
+    for (const item of checklist.items) {
+      // Plain ASCII marks: jsPDF's built-in Helvetica has no check-mark glyph.
+      bodyLine(cursor, `[${item.done ? 'x' : '  '}]  ${item.label}`, { size: 10, color: item.done ? INK : INK_DIM })
+      if (item.note) bodyLine(cursor, `      Note: ${item.note}`, { size: 9.5, color: INK_DIM })
+    }
+    cursor.y += 10
+  }
+}
+
 /** One frame's page(s) in a combined PDF. */
 export interface FrameDayExport {
   frame: number
@@ -209,6 +253,9 @@ function renderDay(cursor: Cursor, data: DayExportData, kicker: string): void {
   cursor.y += 6
   ruleLine(cursor)
   renderDisplayValues(cursor, data)
+  cursor.y += 6
+  ruleLine(cursor)
+  renderChecklists(cursor, data)
 }
 
 /** Builds the finished document. Exported separately from `downloadDayExportPdf` so it stays testable without a real browser download. */

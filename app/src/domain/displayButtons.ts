@@ -353,8 +353,12 @@ export function formatTargetRelativeValue(value: number | null, target: number):
  * duration for `min` buttons, an abbreviated count for `int` buttons.
  */
 export function formatDisplayValue(key: DisplayButtonKey, value: number | null): string {
-  const unit = displayButtonUnit(key)
-  if (unit === 'target') return formatTargetRelativeValue(value, displayButtonTarget(key) ?? 0)
+  return formatValueForUnit(displayButtonUnit(key), displayButtonTarget(key), value)
+}
+
+/** `formatDisplayValue` for a button that isn't in the registry (e.g. another frame's, read for an export). */
+export function formatValueForUnit(unit: DisplayButtonUnit, target: number | null, value: number | null): string {
+  if (unit === 'target') return formatTargetRelativeValue(value, target ?? 0)
   if (value === null) return '—'
   return unit === 'min' ? formatMinutesValue(value) : formatCountValue(value)
 }
