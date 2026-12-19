@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { axisFromDated, checkStagingRange, datedFromAxis, edgeDateLabel, stagingBoundsFor } from './stagingRange'
+import { axisFromDated, checkStagingRange, datedFromAxis, edgeDateLabel, stagingBoundsFor, stagingPinned } from './stagingRange'
 import type { ScheduledActivity } from './types'
 
 const PAGE = '2026-12-19'
@@ -75,5 +75,24 @@ describe('stagingBoundsFor', () => {
   it('widens the floor to a staged start on the day before, never the far edge', () => {
     expect(stagingBoundsFor(null, 600, 1800)).toEqual({ floor: 360, horizon: 1800 })
     expect(stagingBoundsFor(null, -120, 1800)).toEqual({ floor: -120, horizon: 1800 })
+  })
+})
+
+describe('stagingPinned', () => {
+  const CAP = 3000
+
+  it('does not call a start typed on the day before capped', () => {
+    // 18 Dec 22:00 -> 07:00, nothing else logged
+    expect(stagingPinned([], -120, 540, null, CAP)).toBe(false)
+  })
+
+  it('still reports a start on the day before that meets something logged', () => {
+    expect(stagingPinned([activity('a', -240, 120)], -120, 540, null, CAP)).toBe(true)
+  })
+
+  it('still reports the page’s own edges and neighbours', () => {
+    expect(stagingPinned([], 360, 60, null, CAP)).toBe(true)
+    expect(stagingPinned([], 600, 60, null, CAP)).toBe(false)
+    expect(stagingPinned([activity('a', 660, 30)], 600, 60, null, CAP)).toBe(true)
   })
 })

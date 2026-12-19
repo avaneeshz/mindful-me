@@ -1,15 +1,13 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { formatMinutes } from '@/domain/slots'
 import { WINDOW_END } from '@/domain/windowAxis'
-import { edgeDateLabel, stagingBoundsFor } from '@/domain/stagingRange'
+import { edgeDateLabel, stagingBoundsFor, stagingPinned } from '@/domain/stagingRange'
 import { StagingTimeEditor } from './StagingTimeEditor'
 import {
   clampMove,
   clampResizeStart,
   DURATION_STEP_MINUTES,
-  maxContiguousDuration,
   MIN_DURATION_MINUTES,
-  moveBounds,
 } from '@/domain/scheduling'
 import type { ActivityList } from '@/domain/types'
 import { cn } from '@/lib/utils'
@@ -198,9 +196,7 @@ export function DurationDragBlock({
   // silently apply it" pattern `DurationStepperFallback`'s ceiling message
   // uses, now covering all three controls (move/resize-start/resize-end)
   // instead of only duration growth.
-  const { min: moveMin, max: moveMax } = moveBounds(activities, startMinutes, durationMinutes, editingId, bounds)
-  const endCeiling = maxContiguousDuration(activities, startMinutes, editingId, bounds)
-  const pinned = startMinutes <= moveMin || startMinutes >= moveMax || durationMinutes >= endCeiling
+  const pinned = stagingPinned(activities, startMinutes, durationMinutes, editingId, horizonCap)
 
   const neighbors = activities.filter(
     (a) =>
