@@ -16,6 +16,7 @@ start 7 header.mjs touch
 start 9 rules.mjs
 start a subtypes.mjs
 start e subtypes.mjs touch
+start c subtypes-more.mjs
 status=0
 for pid in "${pids[@]}"; do wait "$pid" || status=1; done
 cat "$out"/*
