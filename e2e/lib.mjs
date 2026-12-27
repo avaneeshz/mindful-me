@@ -67,8 +67,12 @@ export async function open({ touch = false, scale = 1 } = {}) {
   const pointer = touch
     ? { down: (x, y) => send('touchStart', x, y), move: (x, y) => send('touchMove', x, y), up: () => send('touchEnd') }
     : { down: async (x, y) => (await page.mouse.move(x, y), page.mouse.down()), move: (x, y) => page.mouse.move(x, y), up: () => page.mouse.up() }
-  const at = async (target, fx = 0.5, fy = 0.5) => {
+  const at = async (target, fx = 0.5, fy = 0.5, scroll = false) => {
     if (Array.isArray(target)) return target
+    if (scroll) await target.evaluate((el) => {
+      const { top, bottom } = el.getBoundingClientRect()
+      if (top < 90 || bottom > innerHeight - 110) el.scrollIntoView({ block: 'center' })
+    })
     const box = await target.boundingBox()
     if (!box) throw new Error('not on screen: ' + target)
     return [box.x + box.width * fx, box.y + box.height * fy]
@@ -80,21 +84,38 @@ export async function open({ touch = false, scale = 1 } = {}) {
     touch,
     wait,
     close: () => browser.close(),
-    tile: (label) => page.locator('[data-drop-tile]', { hasText: label }).first(),
-    chip: (name) => page.locator(`[data-activity-name="${name}"]`),
+    tile: (label) => page.locator('[data-main-tile]', { hasText: label }).first(),
+    chip: (name) => page.getByRole('dialog').getByRole('button', { name: new RegExp(`^${name}`) }).first(),
     card: (name) => page.locator('[data-activity-id]', { hasText: name }).first(),
     button: (label) => page.locator('[data-header-button-id]', { hasText: label }).first(),
     stateTile: (n) => page.locator(`[data-state-tile="${n}"]`),
     act: (name) => page.getByRole('button', { name, exact: typeof name === 'string' }).last(),
     press: (locator) => (touch ? locator.tap() : locator.click()),
-    status: async () => (await page.locator('p[role=status]').allInnerTexts()).join(' | '),
+    status: async () => (await page.locator('[data-action-notice]').allInnerTexts()).join(' | ').replace(/\s+/g, ' '),
+    async undo() {
+      await ui.press(page.locator('[data-action-notice]').getByRole('button', { name: 'Undo' }))
+      await wait(1500)
+    },
+    category: (name) => page.locator('section', { has: page.getByRole('heading', { name }) }).last(),
+    /** Edit mode: opens a tile's window with its pencil. */
+    async openWindow(label) {
+      await ui.press(ui.tile(label).getByRole('button', { name: /edit/i }).first())
+      await wait(600)
+    },
+    async closeAll() {
+      while (await ui.popup()) {
+        await page.keyboard.press('Escape')
+        await wait(400)
+      }
+    },
     /** Drags to a target (a locator, or `() => point` read once the drag is on, when the popup is out of the way). */
-    async drag(from, to, { fx = 0.5, via, onWay } = {}) {
-      const [sx, sy] = await at(from, 0.4, 0.4)
+    async drag(from, to, { fx = 0.5, via, onWay, copy = false } = {}) {
+      const [sx, sy] = await at(from, 0.4, 0.4, true)
       await pointer.down(sx, sy)
       if (touch) await wait(500)
       await pointer.move(sx + 6, sy + 8)
       await pointer.move(sx + 12, sy + 14)
+      if (copy) await page.keyboard.down('Control')
       if (via) {
         await pointer.move(...via)
         await wait(200)
@@ -110,12 +131,13 @@ export async function open({ touch = false, scale = 1 } = {}) {
       await wait(80)
       const seen = onWay ? await onWay() : undefined
       await pointer.up()
-      await wait(400)
+      if (copy) await page.keyboard.up('Control')
+      await wait(1300)
       return seen
     },
     /** The item's own menu: hold with a finger, right-click with a mouse. */
     async menu(target) {
-      const [x, y] = await at(target, 0.4, 0.4)
+      const [x, y] = await at(target, 0.4, 0.4, true)
       if (touch) {
         await pointer.down(x, y)
         await wait(600)
@@ -123,8 +145,10 @@ export async function open({ touch = false, scale = 1 } = {}) {
       } else await page.mouse.click(x, y, { button: 'right' })
       await wait(300)
     },
+    menuRows: () => page.locator('[data-radix-popper-content-wrapper]').last().locator('button').evaluateAll((els) => els.map((e) => e.innerText.split('\n')[0].trim() + (e.disabled ? ' (off)' : ''))),
     async pick(name) {
-      await ui.press(page.locator('[data-radix-popper-content-wrapper] button', { hasText: name }).first())
+      const items = page.locator('[data-radix-popper-content-wrapper]').last().locator('button')
+      await ui.press(items.filter({ hasText: typeof name === 'string' ? new RegExp(`^${name}`) : name }).first())
       await wait(300)
     },
     async answer(name) {
@@ -160,7 +184,7 @@ export async function row(name, steps) {
     const [ok, detail] = await steps()
     check(name, ok, detail)
   } catch (e) {
-    check(name, false, String(e.message).slice(0, 400))
+    check(name, false, String(e.message).slice(0, 700))
   }
 }
 export const done = () => process.exit(failed ? 1 : 0)

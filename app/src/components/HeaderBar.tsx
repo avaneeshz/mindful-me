@@ -157,7 +157,7 @@ export function HeaderBar({
     reorderGroups,
     reload,
   } = useSharedHeaderButtons()
-  const buttonTransfer = useStructureTransfer(reload)
+  const buttonTransfer = useStructureTransfer('header-buttons', reload)
   const { names: frameNames, rename: renameFrame } = useFrameNames()
   const [formMode, setFormMode] = useState<null | { kind: 'add'; groupId: string } | { kind: 'edit'; button: HeaderButtonConfig }>(
     null,

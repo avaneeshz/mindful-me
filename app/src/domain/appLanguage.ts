@@ -19,7 +19,7 @@ export const APP_SECTIONS: Record<AppSectionId, AppSection> = {
   nonNegotiableButtons: {
     id: 'nonNegotiableButtons',
     name: 'Non-Negotiable Buttons',
-    description: 'Daily notes, quick logs and checklists. Tap buttons to select them, then drag to reorder or move them between categories.',
+    description: 'Daily notes, quick logs and checklists. Drag to move a button, or hold Ctrl (Option on a Mac) to copy it. Right-click or hold a button, or an empty spot, to copy and paste.',
   },
   timeline: {
     id: 'timeline',
@@ -34,12 +34,12 @@ export const APP_SECTIONS: Record<AppSectionId, AppSection> = {
   tileActivities: {
     id: 'tileActivities',
     name: 'Tile/Activities',
-    description: 'Your tiles and the activities inside them. Drag a tile to reorder it, or drop one that opens a form onto another tile to put it inside. Hold or right-click for copy, move and paste. Use the pencil to rename it or change its icon, and the bin to delete it.',
+    description: 'Your tiles and the activities inside them. Drag to move, or hold Ctrl (Option on a Mac) to copy. Right-click or hold a tile, or an empty spot, to copy and paste. The pencil opens a tile and its activities.',
   },
   stateTiles: {
     id: 'stateTiles',
     name: 'State Tiles',
-    description: 'Cards for how you felt. Tap one to write a note and see the notes you wrote before. In Edit, tap cards to select them, then drag to reorder or move them between categories.',
+    description: 'Cards for how you felt. Drag to move a card, or hold Ctrl (Option on a Mac) to copy it. Right-click or hold a card, or an empty spot, to copy and paste. The pencil opens its editor.',
   },
 }
 

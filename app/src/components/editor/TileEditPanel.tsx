@@ -1,15 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
-import { ClipboardPaste, Pencil, X } from 'lucide-react'
+import { Pencil, X } from 'lucide-react'
 import type { TileDto } from '@/api/tiles'
 import { ActivityEditView } from '@/components/editor/ActivityEditView'
 import { AddNameRow, RowIconButton } from '@/components/editor/ActivityRows'
-import { ActivityCardGrid, CARD_ATTR } from '@/components/editor/ActivityCardGrid'
+import { ActivityCardGrid } from '@/components/editor/ActivityCardGrid'
+import type { MainRow } from '@/components/editor/useMainRow'
+import { ActionMenu } from '@/components/ui/ActionMenu'
+import { SpaceMenu, TransferMenu } from '@/components/ui/TransferMenu'
 import { HiddenInSettingsLink } from '@/components/settings/HiddenItemsPanel'
 import { TileForm } from '@/components/editor/TileForm'
 import { ColorPicker } from '@/components/ui/ColorPicker'
-import { ActivityMenuItems, type TransferPrompt } from '@/components/editor/ActivityTransferUI'
-import { pointedItem, useCopyPasteKeys } from '@/components/ui/useCopyPasteKeys'
-import { describeActivityCount } from '@/domain/activityClipboard'
+import { useCopyPasteKeys } from '@/components/ui/useCopyPasteKeys'
+import { pasteTargetClass } from '@/components/ui/usePasteTarget'
+import { spaceClass, useSpaceMenu } from '@/components/ui/useSpaceMenu'
+import { countOf } from '@/domain/transferWords'
 import type { Point, RowDrop } from '@/domain/dropTargets'
 import { Button } from '@/components/ui/button'
 import type { TransferItem, UseActivityTransferResult } from '@/state/useActivityTransfer'
@@ -17,6 +21,7 @@ import { effectiveActivityColor } from '@/domain/colors'
 import { childrenOf, isTopLevelNameTaken } from '@/domain/pickerHierarchy'
 import { colorTintStyle } from '@/components/ui/colorStyles'
 import { resolveIcon } from '@/lib/iconRegistry'
+import { cn } from '@/lib/utils'
 import type { UseActivityFieldsResult } from '@/state/useActivityFields'
 import type { UseActivityHierarchyResult } from '@/state/useActivityHierarchy'
 import type { UseTilesResult } from '@/state/useTiles'
@@ -24,7 +29,8 @@ import type { UseTilesResult } from '@/state/useTiles'
 /**
  * The content of a tile's edit window: rename the tile and pick its colour (the
  * only two tile-level edits), then its activities as draggable square cards. A row's pencil drills into that activity's own
- * editor (`ActivityEditView`) inside the same popover, with a back button.
+ * editor (`ActivityEditView`) inside the same popover, with a back button. While the window is open,
+ * its list is where a paste goes.
  */
 export function TileEditPanel({
   tile,
@@ -33,7 +39,7 @@ export function TileEditPanel({
   activityFields,
   onClose,
   transfer,
-  onPrompt,
+  mainRow,
   rowDrop,
 }: {
   tile: TileDto
@@ -42,9 +48,9 @@ export function TileEditPanel({
   activityFields: UseActivityFieldsResult
   onClose: () => void
   transfer: UseActivityTransferResult
-  onPrompt: (prompt: TransferPrompt) => void
+  mainRow: Pick<MainRow, 'choose' | 'pasteInto'>
   /** The main row behind this window, for an activity dragged out of it. */
-  rowDrop: { over: (point: Point) => RowDrop | null; release: (items: TransferItem[], drop: RowDrop | null) => void }
+  rowDrop: { over: (point: Point) => RowDrop | null; release: (items: TransferItem[], drop: RowDrop | null, copy: boolean) => void }
 }) {
   const [openActivityId, setOpenActivityId] = useState<string | null>(null)
   const [renaming, setRenaming] = useState(false)
@@ -62,20 +68,23 @@ export function TileEditPanel({
     return rows.flatMap((row) => (ids.includes(row.id) ? [{ id: row.id, name: row.name, mainTileId: null }] : []))
   }
 
+  const pasteCount = transfer.enabled ? (transfer.clipboard?.ids.length ?? 0) : 0
+  const canPaste = pasteCount > 0 && !transfer.busy
+  const pasting = countOf(pasteCount, 'activity')
+  const paste = canPaste ? () => mainRow.pasteInto(tile.id) : undefined
+  const space = useSpaceMenu(transfer.enabled)
+
   useCopyPasteKeys({
     enabled: transfer.enabled && openActivityId === null,
     scope: listRef,
     onCopy: () => {
-      const pointed = listRef.current && pointedItem(listRef.current, CARD_ATTR)
-      const items = itemsFor(selectedIds.length > 0 ? selectedIds : pointed ? [pointed] : [])
-      if (items.length === 0) return false
-      transfer.copy(items)
+      if (selectedIds.length === 0) return false
+      transfer.copy(itemsFor(selectedIds))
       return true
     },
     onPaste: () => {
-      if (!transfer.clipboard || transfer.busy) return false
-      void transfer.paste(tile.id)
-      return true
+      paste?.()
+      return paste !== undefined
     },
   })
 
@@ -149,56 +158,57 @@ export function TileEditPanel({
             type="button"
             variant="outline"
             disabled={!transfer.enabled || transfer.busy}
-            onClick={() => onPrompt({ kind: 'choose', mode: 'move', items: itemsFor([]), currentTileId: tile.id })}
+            onClick={() => mainRow.choose('move', itemsFor([]), tile.id)}
           >
             Remove from main row…
           </Button>
         </section>
       )}
 
-      <section ref={listRef} aria-label="Activities" className="flex flex-col gap-sm">
-        <div className="flex min-h-[44px] flex-wrap items-center justify-between gap-sm">
-          <h4 className="text-caption font-bold uppercase tracking-tag text-ink-dim">Activities</h4>
-          {transfer.enabled && transfer.clipboard && (
-            <Button type="button" variant="outline" disabled={transfer.busy} onClick={() => void transfer.paste(tile.id)}>
-              <ClipboardPaste aria-hidden="true" className="size-[14px]" />
-              Paste {describeActivityCount(transfer.clipboard.ids.length)}
-            </Button>
-          )}
-        </div>
-        {transfer.message && (
-          <p role="status" className="text-caption font-medium text-ink">
-            {transfer.message}
-          </p>
+      <section
+        ref={listRef}
+        aria-label="Activities"
+        aria-busy={transfer.busy}
+        {...space.spaceProps(tile.id)}
+        data-paste-target={pasteCount > 0 ? '' : undefined}
+        className={cn('flex min-h-[160px] flex-col gap-sm', spaceClass, pasteCount > 0 && pasteTargetClass)}
+      >
+        <h4 className="flex min-h-[44px] items-center text-caption font-bold uppercase tracking-tag text-ink-dim">Activities</h4>
+        {space.menu && (
+          <ActionMenu open at={space.menu.at} onOpenChange={(open) => !open && space.closeMenu()} label={`${tile.label} actions`}>
+            <SpaceMenu pasting={pasting} onPaste={paste} onDone={space.closeMenu} />
+          </ActionMenu>
         )}
         <ActivityCardGrid
           rows={visible}
           emptyText="No activities yet. Add the first one below."
           colorFor={(row) => effectiveActivityColor(rows, tiles.tiles, row.id)}
           onOpen={setOpenActivityId}
-          onReorder={activities.reorder}
+          onReorder={(ids, moved) =>
+            void transfer.reorderList(
+              ids,
+              rows.filter((row) => moved.includes(row.id)).map((row) => row.name),
+            )
+          }
           onHide={activities.hideActivity}
           onSelectionChange={setSelectedIds}
           rowDrop={
-            transfer.enabled ? { over: rowDrop.over, release: (ids, drop) => rowDrop.release(itemsFor(ids), drop) } : undefined
+            transfer.enabled ? { over: rowDrop.over, release: (ids, drop, copy) => rowDrop.release(itemsFor(ids), drop, copy) } : undefined
           }
+          onCopyHere={transfer.enabled && !tile.direct ? (ids) => void transfer.send(itemsFor(ids), tile.id, 'copy') : undefined}
           menuFor={
             transfer.enabled
-              ? (ids, close) => {
-                  const act = (action: (items: TransferItem[]) => void) => () => {
-                    close()
-                    action(itemsFor(ids))
-                  }
-                  return (
-                    <ActivityMenuItems
-                      count={ids.length}
-                      onCopy={act((items) => transfer.copy(items))}
-                      onMoveTo={act((items) => onPrompt({ kind: 'choose', mode: 'move', items, currentTileId: tile.id }))}
-                      onCopyTo={act((items) => onPrompt({ kind: 'choose', mode: 'copy', items, currentTileId: tile.id }))}
-                      onMakeMain={tile.direct ? undefined : act((items) => onPrompt({ kind: 'mainRow', items }))}
-                    />
-                  )
-                }
+              ? (ids, close) => (
+                  <TransferMenu
+                    selection={ids.length > 1 ? countOf(ids.length, 'activity') : null}
+                    pasting={pasting}
+                    onCopy={() => transfer.copy(itemsFor(ids))}
+                    onPaste={paste}
+                    onMoveTo={() => mainRow.choose('move', itemsFor(ids), tile.id)}
+                    onCopyTo={() => mainRow.choose('copy', itemsFor(ids), tile.id)}
+                    onDone={close}
+                  />
+                )
               : undefined
           }
         />

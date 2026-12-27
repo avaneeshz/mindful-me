@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { insertIndexAt, isOverBoxes, orderAfterInsert, rowDropAt, type Box } from './dropTargets'
+import { insertIndexAt, isOverBoxes, laneDropAt, orderAfterInsert, rowDropAt, type Box } from './dropTargets'
 
 /** Two lines of three 100x80 boxes with 10px gaps. */
 const boxes: Box[] = ['a', 'b', 'c', 'd', 'e', 'f'].map((id, i) => {
@@ -24,6 +24,22 @@ describe('rowDropAt', () => {
   it('is nothing away from the row', () => {
     expect(rowDropAt({ x: 160, y: 400 }, boxes, anyTile)).toBeNull()
     expect(rowDropAt({ x: 0, y: 0 }, [], anyTile)).toBeNull()
+  })
+})
+
+describe('laneDropAt', () => {
+  const area = (id: string, top: number): Box => ({ id, left: 0, right: 400, top, bottom: top + 180 })
+  const lanes = [
+    { id: 'morning', area: area('morning', 0), items: boxes },
+    { id: 'empty', area: area('empty', 200), items: [] },
+  ]
+  it('finds the category and the gap in it', () => {
+    expect(laneDropAt({ x: 160, y: 40 }, lanes)).toEqual({ laneId: 'morning', index: 2 })
+    expect(laneDropAt({ x: 390, y: 130 }, lanes)).toEqual({ laneId: 'morning', index: 6 })
+    expect(laneDropAt({ x: 50, y: 300 }, lanes)).toEqual({ laneId: 'empty', index: 0 })
+  })
+  it('is nothing away from every category', () => {
+    expect(laneDropAt({ x: 50, y: 190 }, lanes)).toBeNull()
   })
 })
 

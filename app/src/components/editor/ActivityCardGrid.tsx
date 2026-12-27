@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Pencil, Trash2 } from 'lucide-react'
-import { InsertMarker } from '@/components/editor/ActivityTransferUI'
-import { boxesOf } from '@/components/editor/useMainRow'
+import { boxesOf } from '@/components/ui/boxes'
+import { InsertMarker } from '@/components/ui/InsertMarker'
+import { pasteTargetClass } from '@/components/ui/usePasteTarget'
 import { ActionMenu, openMenuFromEvent } from '@/components/ui/ActionMenu'
 import { DragStack } from '@/components/ui/DragStack'
 import { insertIndexAt, isOverBoxes, orderAfterInsert, type Point, type RowDrop } from '@/domain/dropTargets'
@@ -17,7 +18,7 @@ export const CARD_ATTR = 'data-activity-id'
 /** How far outside the cards a drag still reorders them. */
 const LIST_MARGIN = 24
 
-type CardDrop = { place: 'list' | 'row'; drop: RowDrop }
+type CardDrop = { place: 'list'; index: number } | { place: 'row'; drop: RowDrop }
 
 const badge =
   'absolute top-xs z-10 flex size-[24px] items-center justify-center rounded-full border border-line bg-surface text-ink-dim transition-colors hover:bg-inv-bg hover:text-inv-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink'
@@ -26,8 +27,9 @@ const badge =
  * A tile's activities as square cards, laid out like the tile row. Tap a card
  * to select it, then drag to reorder (the same select-and-drag the tiles and
  * header buttons use). From the keyboard, select a card, then the arrow keys
- * move it. A card dragged out of the grid can be dropped on the main row (`rowDrop`);
- * holding one, or right-clicking it, opens its menu (`menuFor`). The pencil opens that activity's editor; the bin hides it.
+ * move it. A card dragged out of the grid can be dropped on the main row (`rowDrop`); with Ctrl
+ * (Option on a Mac) held it is copied instead (`onCopyHere` when that is into this same list).
+ * Holding a card, or right-clicking it, opens its menu (`menuFor`). The pencil opens that activity's editor; the bin hides it.
  */
 export function ActivityCardGrid({
   rows,
@@ -38,17 +40,20 @@ export function ActivityCardGrid({
   onHide,
   onSelectionChange,
   rowDrop,
+  onCopyHere,
   menuFor,
 }: {
   rows: ActivityRow[]
   emptyText: string
   colorFor?: (row: ActivityRow) => string | null
   onOpen: (id: string) => void
-  onReorder: (orderedIds: string[]) => void
+  /** The new order, and which cards were moved. */
+  onReorder: (orderedIds: string[], movedIds: string[]) => void
   onHide: (id: string) => void
   onSelectionChange?: (ids: string[]) => void
   /** The main row behind the window: what a point there means, and letting go of the cards. */
-  rowDrop?: { over: (point: Point) => RowDrop | null; release: (ids: string[], drop: RowDrop | null) => void }
+  rowDrop?: { over: (point: Point) => RowDrop | null; release: (ids: string[], drop: RowDrop | null, copy: boolean) => void }
+  onCopyHere?: (ids: string[]) => void
   /** The menu for these cards. */
   menuFor?: (ids: string[], close: () => void) => ReactNode
 }) {
@@ -56,40 +61,46 @@ export function ActivityCardGrid({
   const gridRef = useRef<HTMLDivElement>(null)
   /** Left the grid during this drag: from then on it is about the main row. */
   const left = useRef(false)
-  const [listDrop, setListDrop] = useState<RowDrop | null>(null)
+  /** The gap in this list a drag points at, or that it would add a copy to the list. */
+  const [listDrop, setListDrop] = useState<number | 'copy' | null>(null)
   const [menuId, setMenuId] = useState<string | null>(null)
   const { draggingIds, ghost, itemProps, isSelected, wobbles, toggleSelected, selectedIds } = useSelectableReorder<CardDrop>({
     lanes: [{ groupId: LANE, buttonIds: rows.map((r) => r.id) }],
     enabled: true,
     onCommit: () => {},
+    canCopy: !!rowDrop,
     onHold: menuFor ? setMenuId : undefined,
-    resolveDrop: (_ids, point) => {
+    resolveDrop: (_ids, point, copy) => {
       const boxes = boxesOf(gridRef.current, CARD_ATTR)
       if (!rowDrop || (!left.current && isOverBoxes(point, boxes, LIST_MARGIN))) {
-        const drop: RowDrop = { kind: 'insert', index: insertIndexAt(point, boxes) }
-        setListDrop(drop)
-        return { place: 'list', drop }
+        const index = insertIndexAt(point, boxes)
+        setListDrop(!copy ? index : onCopyHere ? 'copy' : null)
+        return { place: 'list', index }
       }
       left.current = true
       setListDrop(null)
       const drop = rowDrop.over(point)
       return drop && { place: 'row', drop }
     },
-    onDropAt: (ids, dropped) => {
+    onDropAt: (ids, dropped, copy) => {
       const wasOut = left.current
       left.current = false
       setListDrop(null)
-      if (wasOut) rowDrop?.release(ids, dropped?.drop ?? null)
-      else if (dropped?.drop.kind === 'insert') {
-        const order = rows.map((r) => r.id)
-        const next = orderAfterInsert(order, ids, dropped.drop.index)
-        if (next.join() !== order.join()) onReorder(next)
+      if (wasOut) rowDrop?.release(ids, dropped?.place === 'row' ? dropped.drop : null, copy)
+      else if (dropped?.place === 'list') {
+        if (copy) onCopyHere?.(ids)
+        else {
+          const order = rows.map((r) => r.id)
+          const next = orderAfterInsert(order, ids, dropped.index)
+          if (next.join() !== order.join()) onReorder(next, ids)
+        }
       }
     },
   })
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     onSelectionChange?.(selectedIds)
+    // Before the next key press can arrive: Ctrl+C right after a click must see it.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- report the selection, not a new callback
   }, [selectedIds])
 
@@ -99,13 +110,16 @@ export function ActivityCardGrid({
   const orderedIds = ordered.map((r) => r.id)
   const move = (id: string, delta: -1 | 1) => {
     const next = moveInOrder(orderedIds, id, delta)
-    if (next) onReorder(next)
+    if (next) onReorder(next, [id])
   }
 
   return (
     <div className="flex flex-col gap-sm">
       <DragStack ghost={ghost} label={ghost ? (byId.get(ghost.primaryId)?.name ?? '') : ''} />
-      <div ref={gridRef} className="grid grid-cols-[repeat(auto-fill,minmax(88px,1fr))] gap-sm">
+      <div
+        ref={gridRef}
+        className={cn('grid grid-cols-[repeat(auto-fill,minmax(88px,1fr))] gap-sm', listDrop === 'copy' && pasteTargetClass)}
+      >
         {ordered.map((row, index) => {
           const Icon = resolveIcon(row.iconKey)
           const drag = itemProps(row.id)
@@ -124,7 +138,7 @@ export function ActivityCardGrid({
               aria-roledescription="draggable activity"
               className={cn('relative min-w-0 select-none rounded-lg', selected && 'shadow-elevation-2', dragging && 'opacity-40')}
             >
-              <InsertMarker drop={listDrop} index={index} count={ordered.length} />
+              <InsertMarker at={typeof listDrop === 'number' ? listDrop : null} index={index} count={ordered.length} />
               {menuFor && (
                 <ActionMenu open={menuId === row.id} onOpenChange={(open) => setMenuId(open ? row.id : null)} label={`${row.name} actions`}>
                   {menuFor(selected ? selectedIds : [row.id], () => setMenuId(null))}
@@ -175,7 +189,6 @@ export function ActivityCardGrid({
           )
         })}
       </div>
-
     </div>
   )
 }

@@ -274,6 +274,14 @@
   gap: 8px;
 }
 
+/* The last action's message steps back while something is dragged: it can lie over the very tile being aimed at. */
+[data-action-notice] {
+  transition: opacity 150ms;
+}
+body:has([data-drag-ghost]) [data-action-notice] {
+  opacity: 0.1;
+}
+
 .item-chip-row {
   display: flex;
   flex-wrap: wrap;

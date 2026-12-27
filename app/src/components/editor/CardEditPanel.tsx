@@ -15,7 +15,16 @@ import { cn } from '@/lib/utils'
  * framing step where the picture is fitted to the tile's 4:3 frame before
  * anything is saved.
  */
-export function CardEditPanel({ card, onClose }: { card: number; onClose: () => void }) {
+export function CardEditPanel({
+  card,
+  onClose,
+  onOpenInside,
+}: {
+  card: number
+  onClose: () => void
+  /** Opens the tile's window, where its own buttons are arranged. */
+  onOpenInside: () => void
+}) {
   const { nameFor, imageFor, rename, setImage, rows, moveToGroup } = useReflectionCards()
   const fileRef = useRef<HTMLInputElement>(null)
   const [name, setName] = useState(nameFor(card))
@@ -120,6 +129,10 @@ export function CardEditPanel({ card, onClose }: { card: number; onClose: () => 
           </select>
         </div>
       )}
+
+      <Button type="button" variant="outline" onClick={onOpenInside}>
+        Edit the buttons inside
+      </Button>
 
       <form
         className="flex flex-col gap-xs"

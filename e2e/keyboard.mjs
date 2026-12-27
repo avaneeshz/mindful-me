@@ -1,95 +1,108 @@
-// Ctrl/Cmd + C and V everywhere, and what they do to the page. `node keyboard.mjs`
-import { activitiesOf, buttonsOf, check, done, mainRow, open, row, seed, seedHeader } from './lib.mjs'
+// Ctrl/Cmd + C, V and Z everywhere, and what they do to the page. `node keyboard.mjs`
+import { activitiesOf, activityId, buttonsOf, done, mainRow, open, row, rpc, seed, seedHeader } from './lib.mjs'
 await seed()
 await seedHeader()
+await rpc('convert_activity_to_tile', { p_activity_id: activityId('Oral Care'), p_copy: false, p_tile_id: crypto.randomUUID() })
 const ui = await open()
-const { page, tile, chip, card, wait } = ui
-const key = async (k) => (await page.keyboard.press(k), wait(1000))
-const has = (list, name) => list.split(', ').includes(name)
+const { page, tile, card, wait, openWindow, closeAll } = ui
+const key = async (k) => (await page.keyboard.press(k), wait(1200))
+const count = (list, name) => (list || '').split(', ').filter((n) => n.startsWith(name)).length
 
-await row('copy the activity pointed at, paste into the open tile', async () => {
+await row('everyday screen: the shortcuts do nothing', async () => {
+  const before = [mainRow(), activitiesOf('Personal Care')].join()
   await ui.openTile('Personal Care')
-  await chip('Oral Care').hover()
   await key('Control+c')
-  await ui.closeTop()
-  await ui.openTile('Work & Projects')
   await key('Control+v')
-  await ui.closeTop()
-  return [activitiesOf('Work & Projects').includes('Oral Care'), activitiesOf('Work & Projects')]
-})
-await row('paste into the closed tile pointed at, with Caps Lock on', async () => {
-  await tile('Home & Chores').hover()
-  await page.evaluate(() => (document.activeElement)?.blur())
-  await page.keyboard.down('Control')
-  await page.evaluate(() => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'V', code: 'KeyV', ctrlKey: true, bubbles: true, cancelable: true })))
-  await page.keyboard.up('Control')
-  await wait(1000)
-  return [activitiesOf('Home & Chores').includes('Oral Care'), activitiesOf('Home & Chores')]
-})
-await row('⌘ works like Ctrl, on a focused activity', async () => {
-  await ui.openTile('Personal Care')
-  await page.mouse.move(5, 5)
-  await chip('Bath ritual').locator('button').first().focus()
-  await key('Meta+c')
-  const said = await ui.status()
-  await ui.closeTop()
-  return [said.includes('Bath ritual'), said]
-})
-await row('a form tile is copied and pasted as an activity', async () => {
-  await tile('Home & Chores').click({ button: 'right' })
-  await ui.pick('Paste as')
-  await wait(1000)
-  const name = mainRow().match(/(Bath ritual[^,*]*)\*/)?.[1]
-  await tile(name).hover()
-  await page.evaluate(() => document.activeElement?.blur())
-  await key('Control+c')
-  await tile('Work & Projects').hover()
-  await key('Control+v')
-  return [activitiesOf('Work & Projects').includes('Bath ritual'), activitiesOf('Work & Projects')]
+  await closeAll()
+  return [[mainRow(), activitiesOf('Personal Care')].join() === before && (await ui.status()) === '', await ui.status()]
 })
 await ui.editMode()
+await row('select an activity, Ctrl+C, open another tile, Ctrl+V, Ctrl+Z', async () => {
+  await openWindow('Personal Care')
+  await card('Bath ritual').click()
+  await key('Control+c')
+  const said = await ui.status()
+  await closeAll()
+  await openWindow('Work & Projects')
+  await key('Control+v')
+  const pasted = count(activitiesOf('Work & Projects'), 'Bath ritual')
+  await key('Control+z')
+  const left = count(activitiesOf('Work & Projects'), 'Bath ritual')
+  await closeAll()
+  return [said.includes('Copied Bath ritual') && pasted === 1 && left === 0, `${said} / ${pasted} → ${left}`]
+})
+await row('pointing is not enough: Ctrl+V with no tile clicked asks for one', async () => {
+  const before = activitiesOf('Home & Chores')
+  // What was copied outlives a reload; the place last clicked does not.
+  await page.reload()
+  await wait(2500)
+  await ui.editMode()
+  await tile('Home & Chores').hover()
+  await key('Control+v')
+  return [activitiesOf('Home & Chores') === before && /Click a tile first/.test(await ui.status()), await ui.status()]
+})
+await row('click a tile: it is highlighted, and Ctrl+V goes there, with Caps Lock on', async () => {
+  await tile('Home & Chores').locator('button').first().click()
+  await wait(200)
+  const marked = await page.locator('[data-main-tile][data-paste-target]').allInnerTexts()
+  await page.evaluate(() => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'V', code: 'KeyV', ctrlKey: true, bubbles: true, cancelable: true })))
+  await wait(1200)
+  return [marked.length === 1 && /home/i.test(marked[0]) && count(activitiesOf('Home & Chores'), 'Bath ritual') === 1, `${marked} / ${activitiesOf('Home & Chores')}`]
+})
+await row('⌘ works too; a copied form tile pastes next to itself', async () => {
+  await page.keyboard.press('Escape')
+  await tile('Oral Care').locator('button').first().click()
+  await key('Meta+c')
+  await key('Meta+v')
+  return [/Oral Care\*, Oral Care[^,]+\*/.test(mainRow()), `${mainRow()} / ${await ui.status()}`]
+})
+await row('a list tile: Ctrl+C says what to do instead', async () => {
+  await page.keyboard.press('Escape')
+  await tile('Work & Projects').locator('button').first().click()
+  await key('Control+c')
+  return [/open the tile/.test(await ui.status()), await ui.status()]
+})
+await page.keyboard.press('Escape')
+await row('header: Ctrl+V with no category clicked asks for one', async () => {
+  await ui.button('Gratitude').click()
+  await key('Control+c')
+  const said = await ui.status()
+  return [/Copied Gratitude/.test(said), said]
+})
 for (const [how, act] of [
   ['its heading', () => page.getByRole('heading', { name: 'Health' }).first().click()],
   ['its empty space', async () => {
-    const box = await page.locator('section', { has: page.getByRole('heading', { name: 'Health' }) }).last().boundingBox()
-    await page.mouse.click(box.x + box.width - 12, box.y + box.height / 2)
+    const box = await ui.category('Health').boundingBox()
+    await page.mouse.click(box.x + box.width * 0.75, box.y + box.height - 6)
   }],
 ])
   await row(`header button: pastes into the category clicked on ${how}, which is highlighted`, async () => {
     const before = buttonsOf('Morning')
-    const old = (buttonsOf('Health') || '').split(', ').filter(Boolean).length
-    await ui.button('Gratitude').hover()
-    await key('Control+c')
+    const old = count(buttonsOf('Health'), 'Gratitude')
     await act()
     await wait(200)
     const marked = await page.locator('[data-paste-target]').innerText().catch(() => 'none')
     await key('Control+v')
-    return [(buttonsOf('Health') || '').split(', ').filter(Boolean).length === old + 1 && buttonsOf('Morning') === before && /health/i.test(marked), `Health: ${buttonsOf('Health')}; marked ${marked}`]
+    return [count(buttonsOf('Health'), 'Gratitude') === old + 1 && buttonsOf('Morning') === before && /health/i.test(marked), `Health: ${buttonsOf('Health')}; marked ${marked}`]
   })
+await row('Ctrl+Z takes the last paste back', async () => {
+  const old = count(buttonsOf('Health'), 'Gratitude')
+  await key('Control+z')
+  return [count(buttonsOf('Health'), 'Gratitude') === old - 1, buttonsOf('Health')]
+})
 await row('copying an activity afterwards replaces the copied button', async () => {
   const before = buttonsOf('Health')
-  await tile('Personal Care').getByRole('button', { name: /edit/i }).first().click()
-  await wait(600)
-  await card('Oral Care').hover()
+  await openWindow('Personal Care')
+  await card('Bath ritual').click()
   await key('Control+c')
-  const said = await ui.status()
-  await page.keyboard.press('Escape')
-  await wait(400)
+  await closeAll()
   await page.getByRole('heading', { name: 'Health' }).first().click()
   await key('Control+v')
-  return [said.includes('Oral Care') && buttonsOf('Health') === before, said]
-})
-await row('Edit mode: paste into the tile pointed at', async () => {
-  const count = () => activitiesOf('Home & Chores').split(', ').filter((n) => n.startsWith('Oral Care')).length
-  const before = count()
-  await tile('Home & Chores').hover()
-  await key('Control+v')
-  return [count() === before + 1, activitiesOf('Home & Chores')]
+  return [buttonsOf('Health') === before, buttonsOf('Health')]
 })
 await row('shortcuts stay out of text fields', async () => {
   const before = activitiesOf('Personal Care')
-  await tile('Personal Care').getByRole('button', { name: /edit/i }).first().click()
-  await wait(500)
+  await openWindow('Personal Care')
   await page.getByRole('dialog').getByRole('textbox').first().focus()
   await key('Control+v')
   return [activitiesOf('Personal Care') === before, activitiesOf('Personal Care')]

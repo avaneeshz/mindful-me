@@ -3,10 +3,8 @@ import { layoutAfterMoveMany, layoutsEqual, type HeaderButtonLayout } from '@/do
 
 /** Movement (px) before a press becomes a drag. Below it, the press is a tap. */
 const DRAG_THRESHOLD = 6
-/** How long a finger must rest on an item before moving it drags the item instead of scrolling (`touchHold`). */
+/** How long a press must rest on something before letting go opens its menu. */
 export const HOLD_MS = 400
-/** Finger travel before the hold completes that means "scrolling". */
-const SCROLL_TOLERANCE = 10
 
 interface DragState {
   id: string
@@ -19,9 +17,14 @@ interface DragState {
   grabX: number
   grabY: number
   dragging: boolean
-  /** The press has lasted `HOLD_MS` without moving: a finger may now drag, and letting go opens the item's menu. */
+  /** The press has lasted `HOLD_MS` without moving: letting go opens the item's menu. */
   held: boolean
   touch: boolean
+  /** Where the pointer was last, for when only a key changes. */
+  x: number
+  y: number
+  /** Ctrl (Option on a Mac) is down: letting go copies instead of moving. */
+  copy: boolean
 }
 
 /** Where the floating "stack" of a multi-drag is: the pointer, and where inside the pressed button it grabbed. */
@@ -32,6 +35,8 @@ export interface DragGhost {
   y: number
   grabX: number
   grabY: number
+  /** Letting go now copies. */
+  copy: boolean
 }
 
 export interface PointerReorder {
@@ -43,8 +48,8 @@ export interface PointerReorder {
   draggingIds: string[]
   /** The floating stack that follows the pointer: while MORE THAN ONE button is dragged, and always with `resolveDrop`. */
   ghost: DragGhost | null
-  /** The item being held down, once the hold is long enough to act on. */
-  heldId: string | null
+  /** True when this element is one of the items. */
+  owns: (el: Element) => boolean
   itemProps: (id: string) => {
     ref: (el: HTMLElement | null) => void
     onPointerDown: (event: PointerEvent<HTMLElement>) => void
@@ -70,13 +75,10 @@ export interface PointerReorder {
  * keeping their order, and they land side by side. Pressing and dragging a
  * button that is NOT selected selects just it first (`onDragStart`).
  *
- * Two more ways to use it, for items that travel to other places on the screen:
- *
- * - `resolveDrop` + `onDropAt`: the caller decides what the spot under the pointer means (onto a
- *   tile, into a gap…). Nothing is rearranged while dragging; a floating card follows the pointer
- *   and `onDropAt` gets the last answer on release.
- * - `touchHold`: for surfaces that also scroll and whose items do something when tapped. A finger
- *   must rest on the item first; moving before that scrolls. A mouse drags at once.
+ * With `resolveDrop` + `onDropAt` the caller decides what the spot under the pointer means (onto a
+ * tile, into a gap…). Nothing is rearranged while dragging; a floating card follows the pointer and
+ * `onDropAt` gets the last answer on release. Holding Ctrl (Option on a Mac) makes it a copy
+ * (`canCopy`); pressing or letting go of the key mid-drag counts at once.
  *
  * `onHold` is a press held in place and let go: the caller opens the item's menu.
  *
@@ -92,8 +94,7 @@ export function usePointerReorder<Drop = never>({
   onDragStart,
   resolveDrop,
   onDropAt,
-  canDrag,
-  touchHold = false,
+  canCopy = false,
   onHold,
 }: {
   lanes: HeaderButtonLayout
@@ -103,13 +104,12 @@ export function usePointerReorder<Drop = never>({
   onTap?: (id: string) => void
   /** A drag begins on a button that wasn't selected: the caller makes it the selection. */
   onDragStart?: (id: string) => void
-  /** What dropping `ids` at this point would do; null for "nothing here". Called on every move. */
-  resolveDrop?: (ids: string[], point: { x: number; y: number }) => Drop | null
+  /** What dropping `ids` at this point would do; null for "nothing here". Called on every move and key change. */
+  resolveDrop?: (ids: string[], point: { x: number; y: number }, copy: boolean) => Drop | null
   /** Released where `resolveDrop` gave an answer. Called with null when the drag ends anywhere else. */
-  onDropAt?: (ids: string[], drop: Drop | null) => void
-  /** Items that stay put (they can still be held for their menu). Default: everything moves. */
-  canDrag?: (id: string) => boolean
-  touchHold?: boolean
+  onDropAt?: (ids: string[], drop: Drop | null, copy: boolean) => void
+  /** Ctrl / Option while dragging copies. Off: the key means nothing. */
+  canCopy?: boolean
   onHold?: (id: string) => void
 }): PointerReorder {
   const [preview, setPreview] = useState<HeaderButtonLayout | null>(null)
@@ -120,9 +120,8 @@ export function usePointerReorder<Drop = never>({
   selectedRef.current = selectedIds
   const onDragStartRef = useRef(onDragStart)
   onDragStartRef.current = onDragStart
-  const [heldId, setHeldId] = useState<string | null>(null)
-  const callbacks = useRef({ resolveDrop, onDropAt, onHold, canDrag })
-  callbacks.current = { resolveDrop, onDropAt, onHold, canDrag }
+  const callbacks = useRef({ resolveDrop, onDropAt, onHold, canCopy })
+  callbacks.current = { resolveDrop, onDropAt, onHold, canCopy }
   const dropRef = useRef<Drop | null>(null)
   const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   // The click the browser sends after a drag or a hold is part of that gesture, not a tap on the item.
@@ -143,7 +142,6 @@ export function usePointerReorder<Drop = never>({
       stateRef.current = null
       if (holdTimer.current) clearTimeout(holdTimer.current)
       holdTimer.current = null
-      setHeldId(null)
       const drop = dropRef.current
       dropRef.current = null
       const finalLayout = previewRef.current
@@ -162,7 +160,7 @@ export function usePointerReorder<Drop = never>({
       }
       swallowClickUntil.current = Date.now() + 500
       if (callbacks.current.resolveDrop) {
-        callbacks.current.onDropAt?.(s.ids, commit ? drop : null)
+        callbacks.current.onDropAt?.(s.ids, commit ? drop : null, s.copy)
         return
       }
       if (commit && finalLayout && !layoutsEqual(finalLayout, lanesRef.current)) onCommit(finalLayout)
@@ -182,7 +180,6 @@ export function usePointerReorder<Drop = never>({
       stateRef.current = null
       dropRef.current = null
       if (holdTimer.current) clearTimeout(holdTimer.current)
-      setHeldId(null)
       setPreview(null)
       setDrag(null)
       setGhost(null)
@@ -191,25 +188,19 @@ export function usePointerReorder<Drop = never>({
   }, [enabled])
 
   useEffect(() => {
+    /** Asks what the spot under the pointer means now, and moves the floating card there. */
+    function aim(s: DragState) {
+      dropRef.current = callbacks.current.resolveDrop?.(s.ids, { x: s.x, y: s.y }, s.copy) ?? null
+      setGhost({ ids: s.ids, primaryId: s.id, x: s.x, y: s.y, grabX: s.grabX, grabY: s.grabY, copy: s.copy })
+    }
     function onMove(event: globalThis.PointerEvent) {
       const s = stateRef.current
       if (!s || event.pointerId !== s.pointerId) return
       const dx = event.clientX - s.startX
       const dy = event.clientY - s.startY
       if (!s.dragging) {
-        const travelled = Math.hypot(dx, dy)
-        if (touchHold && s.touch && !s.held) {
-          // Moved before the hold completed: the finger is scrolling.
-          if (travelled > SCROLL_TOLERANCE) finish(false)
-          return
-        }
-        if (travelled < DRAG_THRESHOLD) return
-        if (callbacks.current.canDrag?.(s.id) === false) {
-          finish(false)
-          return
-        }
+        if (Math.hypot(dx, dy) < DRAG_THRESHOLD) return
         if (holdTimer.current) clearTimeout(holdTimer.current)
-        setHeldId(null)
         s.dragging = true
         // The whole selection travels if the pressed button is part of a multi-selection;
         // otherwise only this button, and it becomes the selection.
@@ -226,8 +217,10 @@ export function usePointerReorder<Drop = never>({
       event.preventDefault()
 
       if (callbacks.current.resolveDrop) {
-        dropRef.current = callbacks.current.resolveDrop(s.ids, { x: event.clientX, y: event.clientY })
-        setGhost({ ids: s.ids, primaryId: s.id, x: event.clientX, y: event.clientY, grabX: s.grabX, grabY: s.grabY })
+        s.x = event.clientX
+        s.y = event.clientY
+        s.copy = callbacks.current.canCopy && (event.ctrlKey || event.altKey)
+        aim(s)
         return
       }
 
@@ -258,7 +251,7 @@ export function usePointerReorder<Drop = never>({
 
       // Several buttons: a floating stack follows the pointer (the buttons themselves hold their new slots).
       if (s.ids.length > 1) {
-        setGhost({ ids: s.ids, primaryId: s.id, x: event.clientX, y: event.clientY, grabX: s.grabX, grabY: s.grabY })
+        setGhost({ ids: s.ids, primaryId: s.id, x: event.clientX, y: event.clientY, grabX: s.grabX, grabY: s.grabY, copy: false })
         return
       }
 
@@ -278,28 +271,35 @@ export function usePointerReorder<Drop = never>({
     function onCancel(event: globalThis.PointerEvent) {
       if (stateRef.current?.pointerId === event.pointerId) finish(false)
     }
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape' && stateRef.current?.dragging) finish(false)
-    }
-    // Once an item is held or dragged the finger moves it, not the page. Registered up front: a browser only
-    // honours this for a listener that was there when the finger went down.
-    function onTouchMove(event: TouchEvent) {
+    function onKey(event: KeyboardEvent) {
       const s = stateRef.current
-      if (s && (s.held || s.dragging) && event.cancelable) event.preventDefault()
+      if (!s?.dragging) return
+      if (event.key === 'Escape') finish(false)
+      if ((event.key !== 'Control' && event.key !== 'Alt') || !callbacks.current.resolveDrop) return
+      // Alt on its own would open the browser's menu bar.
+      event.preventDefault()
+      s.copy = callbacks.current.canCopy && (event.ctrlKey || event.altKey)
+      aim(s)
     }
-    if (touchHold) window.addEventListener('touchmove', onTouchMove, { passive: false })
-    window.addEventListener('keydown', onKeyDown)
+    // Ctrl + click on a Mac is a right-click: the press belongs to the menu it opens.
+    function onContextMenu() {
+      if (stateRef.current && !stateRef.current.touch && !stateRef.current.dragging) finish(false)
+    }
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('keyup', onKey)
+    window.addEventListener('contextmenu', onContextMenu, true)
     window.addEventListener('pointermove', onMove, { passive: false })
     window.addEventListener('pointerup', onUp)
     window.addEventListener('pointercancel', onCancel)
     return () => {
-      window.removeEventListener('touchmove', onTouchMove)
-      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('keyup', onKey)
+      window.removeEventListener('contextmenu', onContextMenu, true)
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
       window.removeEventListener('pointercancel', onCancel)
     }
-  }, [finish, touchHold])
+  }, [finish])
 
   function itemProps(id: string) {
     const isDragging = drag?.id === id
@@ -327,14 +327,15 @@ export function usePointerReorder<Drop = never>({
           dragging: false,
           held: false,
           touch: event.pointerType !== 'mouse',
+          x: event.clientX,
+          y: event.clientY,
+          copy: false,
         }
         if (holdTimer.current) clearTimeout(holdTimer.current)
-        if (touchHold || onHold) {
+        if (onHold) {
           holdTimer.current = setTimeout(() => {
             const s = stateRef.current
-            if (!s || s.id !== id || s.dragging) return
-            s.held = true
-            setHeldId(id)
+            if (s && s.id === id && !s.dragging) s.held = true
           }, HOLD_MS)
         }
       },
@@ -346,7 +347,7 @@ export function usePointerReorder<Drop = never>({
       },
       style: enabled
         ? {
-            touchAction: touchHold ? 'manipulation' : 'none',
+            touchAction: 'none',
             // iPad and iPhone: a long press must not open the system's own callout or select text.
             WebkitTouchCallout: 'none',
             WebkitUserSelect: 'none',
@@ -364,5 +365,7 @@ export function usePointerReorder<Drop = never>({
     else laneNodes.current.delete(laneId)
   }
 
-  return { lanes: preview ?? lanes, draggingId: drag?.id ?? null, draggingIds, ghost, heldId, itemProps, laneRef }
+  const owns = useCallback((el: Element) => [...nodes.current.values()].some((node) => node === el), [])
+
+  return { lanes: preview ?? lanes, draggingId: drag?.id ?? null, draggingIds, ghost, owns, itemProps, laneRef }
 }

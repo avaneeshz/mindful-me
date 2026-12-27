@@ -33,20 +33,3 @@ export function parseStructureClipboard(value: unknown): StructureClipboard | nu
   }
   return null
 }
-
-export function describeStructureCount(kind: StructureClipboard['kind'], count: number): string {
-  if (kind === 'header-buttons') return `${count} ${count === 1 ? 'button' : 'buttons'}`
-  return `${count} ${count === 1 ? 'state tile' : 'state tiles'}`
-}
-
-/** "Copied 2 buttons." / "Copied 1 of 3 buttons. <error>" / the error alone when none landed. */
-export function describeStructureResult(
-  kind: StructureClipboard['kind'],
-  done: number,
-  total: number,
-  error: string | null,
-): string {
-  if (done === 0) return error ?? 'Nothing was copied.'
-  const base = `Copied ${describeStructureCount(kind, done)}.`
-  return done < total && error ? `${base} ${error}` : base
-}

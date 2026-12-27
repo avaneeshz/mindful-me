@@ -14,6 +14,7 @@ import {
   applyLayout,
   categoryChangedTo,
   groupHeaderButtons,
+  layoutAfterInsert,
   layoutAfterMove,
   layoutAfterMoveMany,
   layoutFromRows,
@@ -338,6 +339,23 @@ describe('layoutAfterMove — dragging across categories, and the tap equivalent
   it('ignores an unknown category or button', () => {
     expect(layoutAfterMove(layout, 'a', 'nope')).toBe(layout)
     expect(layoutAfterMove(layout, 'zzz', 'g2')).toBe(layout)
+  })
+})
+
+describe('layoutAfterInsert — dropping on a line between two buttons', () => {
+  const layout = [
+    { groupId: 'g1', buttonIds: ['a', 'b', 'c', 'd'] },
+    { groupId: 'g2', buttonIds: [] },
+  ]
+  it('counts the gap as it is seen, with the dragged buttons still in place', () => {
+    expect(layoutAfterInsert(layout, ['a'], 'g1', 3)[0]!.buttonIds).toEqual(['b', 'c', 'a', 'd'])
+    expect(layoutAfterInsert(layout, ['d'], 'g1', 1)[0]!.buttonIds).toEqual(['a', 'd', 'b', 'c'])
+    expect(layoutAfterInsert(layout, ['a', 'c'], 'g1', 4)[0]!.buttonIds).toEqual(['b', 'd', 'a', 'c'])
+  })
+  it('changes nothing beside itself, and fills an empty category', () => {
+    expect(layoutAfterInsert(layout, ['b'], 'g1', 1)).toEqual(layout)
+    expect(layoutAfterInsert(layout, ['b'], 'g1', 2)).toEqual(layout)
+    expect(layoutAfterInsert(layout, ['b'], 'g2', 0)[1]!.buttonIds).toEqual(['b'])
   })
 })
 

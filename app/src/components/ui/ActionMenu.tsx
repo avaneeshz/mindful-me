@@ -1,10 +1,11 @@
 import type { MouseEvent, ReactNode } from 'react'
+import type { Point } from '@/domain/dropTargets'
 import * as Popover from '@radix-ui/react-popover'
-import { REORDER_ITEM_ATTR } from '@/components/ui/useSelectableReorder'
+import { KEEP_SELECTION_ATTR } from '@/components/ui/useSelectableReorder'
 
 /**
- * The small menu an item opens on a long press, a right-click or its "more" button. Place it inside
- * the item's own positioned wrapper: it anchors to that box.
+ * The small menu opened by a long press or a right-click. Place it inside the item's own positioned
+ * wrapper: it anchors to that box, or to `at` (a point on the screen) for the menu of empty space.
  *
  * It stays open when the finger that opened it lifts: the browser then moves focus to the item
  * underneath, which must not count as leaving the menu.
@@ -13,28 +14,31 @@ export function ActionMenu({
   open,
   onOpenChange,
   label,
-  trigger,
+  at,
   children,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   label: string
-  /** A visible button that opens it, for items that have one. */
-  trigger?: ReactNode
+  at?: Point
   children: ReactNode
 }) {
   return (
     <Popover.Root open={open} onOpenChange={onOpenChange}>
-      {trigger ? <Popover.Trigger asChild>{trigger}</Popover.Trigger> : <Popover.Anchor className="pointer-events-none absolute inset-0" />}
+      {at ? (
+        <Popover.Anchor virtualRef={{ current: { getBoundingClientRect: () => new DOMRect(at.x, at.y, 0, 0) } }} />
+      ) : (
+        <Popover.Anchor className="pointer-events-none absolute inset-0" />
+      )}
       <Popover.Portal>
         <Popover.Content
-          align={trigger ? 'end' : 'start'}
+          align="start"
           sideOffset={6}
           collisionPadding={8}
           aria-label={label}
           onFocusOutside={(event) => event.preventDefault()}
-          {...{ [REORDER_ITEM_ATTR]: '' }}
-          className="z-[60] flex w-[240px] max-w-[calc(100vw-16px)] flex-col rounded-md border border-line bg-surface p-xs shadow-elevation-2 focus:outline-none"
+          {...{ [KEEP_SELECTION_ATTR]: '' }}
+          className="z-[60] flex w-[260px] max-w-[calc(100vw-16px)] flex-col rounded-md border border-line bg-surface p-xs shadow-elevation-2 focus:outline-none"
         >
           {children}
         </Popover.Content>

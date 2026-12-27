@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  describeStructureCount,
-  describeStructureResult,
   makeHeaderButtonClipboard,
   makeStateTileClipboard,
   parseStructureClipboard,
@@ -29,14 +27,5 @@ describe('structure clipboard', () => {
     expect(parseStructureClipboard({ kind: 'header-buttons', frame: 9, ids: ['x'] })).toBeNull()
     expect(parseStructureClipboard({ kind: 'nope', frame: 1 })).toBeNull()
     expect(parseStructureClipboard(null)).toBeNull()
-  })
-
-  it('words counts and results', () => {
-    expect(describeStructureCount('header-buttons', 1)).toBe('1 button')
-    expect(describeStructureCount('state-tiles', 2)).toBe('2 state tiles')
-    expect(describeStructureResult('header-buttons', 2, 2, null)).toBe('Copied 2 buttons.')
-    expect(describeStructureResult('header-buttons', 1, 3, 'Boom.')).toBe('Copied 1 button. Boom.')
-    expect(describeStructureResult('state-tiles', 0, 1, 'Boom.')).toBe('Boom.')
-    expect(describeStructureResult('state-tiles', 0, 1, null)).toBe('Nothing was copied.')
   })
 })

@@ -46,6 +46,19 @@ export function insertIndexAt(point: Point, boxes: readonly Box[]): number {
   return before ? before.index : line[line.length - 1]!.index + 1
 }
 
+/** A category on screen: the area that accepts a drop, and its items in order. */
+export interface LaneBoxes {
+  id: string
+  area: Box
+  items: readonly Box[]
+}
+
+/** The category under the point and the gap in it; null when the point is on none of them. */
+export function laneDropAt(point: Point, lanes: readonly LaneBoxes[]): { laneId: string; index: number } | null {
+  const lane = lanes.find((l) => isOverBoxes(point, [l.area], 0))
+  return lane ? { laneId: lane.id, index: insertIndexAt(point, lane.items) } : null
+}
+
 /** What dropping at `point` on a row of tiles does; null when it isn't on the row. */
 export function rowDropAt(point: Point, boxes: readonly Box[], canEnter: (id: string) => boolean): RowDrop | null {
   if (!isOverBoxes(point, boxes)) return null

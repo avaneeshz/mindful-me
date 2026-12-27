@@ -15,10 +15,13 @@ You need Postgres 16+ with `btree_gist` and `pgcrypto`, the [PostgREST](https://
 
 | File | Covers |
 | --- | --- |
-| `activities.mjs [touch]` | Activities and main tiles on the everyday screen (`PHONE=1` for a phone-sized screen) |
-| `edit-mode.mjs [touch]` | The main row and a tile's window in Edit mode |
-| `keyboard.mjs` | Ctrl/Cmd + C and V |
-| `header.mjs [touch]` | Header buttons and state tiles |
+| `activities.mjs [touch]` | The everyday screen only logs: nothing drags, nothing has a menu |
+| `edit-drag.mjs [touch]` | Edit mode: dragging activities and main tiles, and Undo of each |
+| `edit-menu.mjs [touch]` | Edit mode: menus, pasting, empty space |
+| `keyboard.mjs` | Ctrl/Cmd + C, V and Z |
+| `header.mjs [touch]` | Header buttons, state tiles, and the window inside a state tile |
 | `rules.mjs` | What the server allows, and that logged history follows a move |
 
 Not covered: Safari, and a physical iPad.
+
+Add `PHONE=1` to a touch run for a phone-sized screen.

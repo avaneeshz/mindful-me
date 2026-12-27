@@ -12,15 +12,22 @@ import type { TileDto } from '@/api/tiles'
 import { REORDER_ITEM_ATTR, useSelectableReorder } from '@/components/ui/useSelectableReorder'
 import { ActionMenu, openMenuFromEvent } from '@/components/ui/ActionMenu'
 import { DragStack } from '@/components/ui/DragStack'
-import { pointedItem, useCopyPasteKeys } from '@/components/ui/useCopyPasteKeys'
-import { InsertMarker, MainTileMenuItems, TransferPromptDialog } from '@/components/editor/ActivityTransferUI'
-import { DROP_TILE_ATTR, useMainRow } from '@/components/editor/useMainRow'
+import { InsertMarker } from '@/components/ui/InsertMarker'
+import { SpaceMenu, TransferMenu, pasteIcon } from '@/components/ui/TransferMenu'
+import { useCopyPasteKeys } from '@/components/ui/useCopyPasteKeys'
+import { pasteTargetClass, usePasteTarget } from '@/components/ui/usePasteTarget'
+import { SPACE_ATTR, spaceClass, useSpaceMenu } from '@/components/ui/useSpaceMenu'
+import { MAIN_TILE_ATTR, useMainRow } from '@/components/editor/useMainRow'
 import type { RowDrop } from '@/domain/dropTargets'
+import { countOf } from '@/domain/transferWords'
+import { showNotice } from '@/state/actionNotice'
 import { useActivityTransfer, type TransferItem } from '@/state/useActivityTransfer'
 import { cn } from '@/lib/utils'
 
 const NEW_TILE = 'new'
 const LANE = 'tiles'
+/** A list tile stays on the main row; what can be copied are the activities in it. */
+const LIST_TILE_NOTE = 'To copy or move the activities inside, open the tile with its pencil.'
 
 /**
  * The tile row while Edit mode is on. Same grid and tile size as the
@@ -28,7 +35,8 @@ const LANE = 'tiles'
  * (top-right). Tap a tile to select it (it wobbles, "I can be moved"), tap
  * more to add them, then drag to reorder — the same select-and-drag the header
  * buttons and State Tiles use. A form tile can also be dropped onto another tile, to
- * join its list. The pencil opens the tile's editor as a popover
+ * join its list, or copied with Ctrl (Option on a Mac) held. A paste goes into the tile last clicked,
+ * which is highlighted while something is copied. The pencil opens the tile's editor as a popover
  * (sheet on a phone). Nothing about logging happens here. The bin hides a tile; hidden
  * tiles are restored from Settings → Hidden items.
  * Works entirely through `usePickerData` (the hooks), never the API.
@@ -49,43 +57,74 @@ export function EditableTileRow() {
   /** An activity dragged out of the open tile's window has left it; the window steps aside. */
   const [windowAway, setWindowAway] = useState(false)
 
+  const target = usePasteTarget(visibleAll.map((t) => t.id))
+  const space = useSpaceMenu(transfer.enabled)
+  const pasteCount = transfer.enabled ? (transfer.clipboard?.ids.length ?? 0) : 0
+  const canPaste = pasteCount > 0 && !transfer.busy
+  const pasting = countOf(pasteCount, 'activity')
+
   const formItems = (ids: readonly string[]): TransferItem[] => ids.flatMap((id) => transfer.mainTileItem(id) ?? [])
   const { draggingIds, ghost, itemProps, isSelected, selectedIds, wobbles, toggleSelected } = useSelectableReorder<RowDrop>({
     lanes: [{ groupId: LANE, buttonIds: visibleAll.map((t) => t.id) }],
     enabled: true,
     onCommit: () => {},
+    canCopy: transfer.enabled,
     onHold: transfer.enabled ? setMenuFor : undefined,
-    resolveDrop: (ids, point) =>
-      mainRow.over(point, ids.length === 1 ? ids[0]! : null, transfer.enabled && formItems(ids).length === ids.length),
-    onDropAt: (ids, drop) => {
-      if (drop?.kind === 'insert') {
+    resolveDrop: (ids, point, copy) => {
+      const allForms = formItems(ids).length === ids.length
+      if (copy && !allForms) {
+        mainRow.clearDrop()
+        return null
+      }
+      return mainRow.over(point, ids.length === 1 ? ids[0]! : null, transfer.enabled && allForms)
+    },
+    onDropAt: (ids, drop, copy) => {
+      if (copy && formItems(ids).length < ids.length) showNotice(LIST_TILE_NOTE)
+      else if (!copy && drop?.kind === 'insert') {
         mainRow.clearDrop()
         mainRow.reorder(ids, drop.index)
-      } else {
-        const target = drop?.id
-        mainRow.release(formItems(ids.filter((id) => id !== target)), drop)
-      }
+      } else mainRow.release(formItems(ids.filter((id) => drop?.kind !== 'into' || id !== drop.id)), drop, copy)
     },
   })
   const visible = visibleAll
+
+  function tileMenu(tile: TileDto, index: number) {
+    const ids = selectedIds.includes(tile.id) ? selectedIds : [tile.id]
+    const items = formItems(ids)
+    const travels = items.length === ids.length
+    return (
+      <TransferMenu
+        selection={ids.length > 1 ? countOf(ids.length, 'tile') : null}
+        pasting={pasting}
+        onCopy={travels ? () => transfer.copy(items) : undefined}
+        onPaste={canPaste ? () => mainRow.pasteInto(tile.id) : undefined}
+        onMoveTo={travels ? () => mainRow.choose('move', items, tile.id) : undefined}
+        onCopyTo={travels ? () => mainRow.choose('copy', items, tile.id) : undefined}
+        extra={
+          canPaste
+            ? [{ label: `Paste as ${pasteCount === 1 ? 'a main tile' : 'main tiles'}`, icon: pasteIcon, onSelect: () => void transfer.pasteAsMainTiles(index + 1) }]
+            : []
+        }
+        note={travels ? undefined : LIST_TILE_NOTE}
+        onDone={() => setMenuFor(null)}
+      />
+    )
+  }
 
   useCopyPasteKeys({
     enabled: transfer.enabled && openId === null,
     scope: sectionRef,
     onCopy: () => {
-      const pointed = sectionRef.current && pointedItem(sectionRef.current, DROP_TILE_ATTR)
-      const ids = selectedIds.length > 0 ? selectedIds : pointed ? [pointed] : []
-      if (ids.length === 0) return false
-      const items = formItems(ids)
-      if (items.length > 0) transfer.copy(items)
-      else transfer.say('Open the tile with its pencil, then copy one of its activities.')
+      if (selectedIds.length === 0) return false
+      const items = formItems(selectedIds)
+      if (items.length === selectedIds.length) transfer.copy(items)
+      else showNotice(LIST_TILE_NOTE)
       return true
     },
     onPaste: () => {
-      if (!transfer.clipboard || transfer.busy) return false
-      const target = selectedIds[0] ?? (sectionRef.current && pointedItem(sectionRef.current, DROP_TILE_ATTR))
-      if (target) void transfer.paste(target)
-      else transfer.say('Select a tile, or point at one, then paste.')
+      if (!canPaste) return false
+      if (target.targetId) mainRow.pasteInto(target.targetId)
+      else showNotice('Click a tile first, then paste.')
       return true
     },
   })
@@ -104,7 +143,13 @@ export function EditableTileRow() {
         </p>
       )}
 
-      <div ref={mainRow.rowRef} className="tile-row">
+      {/* On a phone, three to a row: the pencil and bin would otherwise cover most of a tile, leaving nothing to hold. */}
+      <div ref={mainRow.rowRef} className={cn('tile-row mobile:!grid-cols-3', spaceClass)} aria-busy={transfer.busy} {...space.spaceProps(LANE)}>
+        {space.menu && (
+          <ActionMenu open at={space.menu.at} onOpenChange={(open) => !open && space.closeMenu()} label="Main row actions">
+            <SpaceMenu pasting={pasting} onPaste={canPaste ? () => void transfer.pasteAsMainTiles() : undefined} onDone={space.closeMenu} />
+          </ActionMenu>
+        )}
         {visible.map((tile, index) => (
           <EditTile
             key={tile.id}
@@ -118,12 +163,14 @@ export function EditableTileRow() {
             dragging={draggingIds.includes(tile.id)}
             dropHere={mainRow.drop?.kind === 'into' && mainRow.drop.id === tile.id}
             away={openId === tile.id && windowAway}
-            marker={<InsertMarker drop={mainRow.drop} index={index} count={visible.length} />}
+            pasteTarget={pasteCount > 0 && target.targetId === tile.id}
+            targetProps={target.targetProps(tile.id)}
+            marker={<InsertMarker at={mainRow.drop?.kind === 'insert' ? mainRow.drop.index : null} index={index} count={visible.length} />}
             onOpenMenu={transfer.enabled ? () => setMenuFor(tile.id) : undefined}
             menu={
               transfer.enabled && (
                 <ActionMenu open={menuFor === tile.id} onOpenChange={(open) => setMenuFor(open ? tile.id : null)} label={`${tile.label} actions`}>
-                  <MainTileMenuItems tile={tile} index={index} transfer={transfer} onPrompt={mainRow.setPrompt} onDone={() => setMenuFor(null)} />
+                  {tileMenu(tile, index)}
                 </ActionMenu>
               )
             }
@@ -137,7 +184,7 @@ export function EditableTileRow() {
               activityFields={activityFields}
               onClose={() => setOpenId(null)}
               transfer={transfer}
-              onPrompt={mainRow.setPrompt}
+              mainRow={mainRow}
               rowDrop={{
                 over: (point) => {
                   if (!windowAway) {
@@ -146,10 +193,10 @@ export function EditableTileRow() {
                   }
                   return mainRow.over(point, tile.id)
                 },
-                release: (items, drop) => {
+                release: (items, drop, copy) => {
                   setWindowAway(false)
                   if (drop) setOpenId(null)
-                  mainRow.release(items, drop)
+                  mainRow.release(items, drop, copy)
                 },
               }}
             />
@@ -165,6 +212,7 @@ export function EditableTileRow() {
               <button
                 type="button"
                 onClick={() => setOpenId(NEW_TILE)}
+                {...{ [SPACE_ATTR]: '' }}
                 className="flex aspect-square w-full cursor-pointer flex-col items-center justify-center gap-sm rounded-lg border border-dashed border-line bg-bg p-sm text-ink-dim transition-colors hover:border-ink hover:text-ink"
               >
                 <Plus aria-hidden="true" className="size-[20px]" />
@@ -183,20 +231,8 @@ export function EditableTileRow() {
         </EditOverlay>
       </div>
 
-      {transfer.message && openId === null && (
-        <p role="status" className="text-caption font-medium text-ink">
-          {transfer.message}
-        </p>
-      )}
       <DragStack ghost={ghost} label={ghost ? (byId.get(ghost.primaryId)?.label ?? '') : ''} />
-      <TransferPromptDialog
-        prompt={mainRow.prompt}
-        transfer={transfer}
-        onClose={(sent) => {
-          mainRow.setPrompt(null)
-          if (sent) setOpenId(null)
-        }}
-      />
+      {mainRow.prompts}
 
       {visible.length === 0 && tilesResult.status === 'ready' && (
         <p className="text-caption text-ink-dim">No tiles yet. Add your first one.</p>
@@ -218,6 +254,8 @@ function EditTile({
   dragging,
   dropHere,
   away,
+  pasteTarget,
+  targetProps,
   marker,
   menu,
   onOpenMenu,
@@ -236,6 +274,9 @@ function EditTile({
   /** A dragged form tile or activity would join this tile if let go now. */
   dropHere: boolean
   away: boolean
+  /** A paste would go into this tile. */
+  pasteTarget: boolean
+  targetProps: ReturnType<ReturnType<typeof usePasteTarget>['targetProps']>
   marker: ReactNode
   menu: ReactNode
   onOpenMenu?: () => void
@@ -257,7 +298,12 @@ function EditTile({
       anchor={
         // The popover's anchor stays a plain, stable element; the drag wrapper (whose
         // ref the drag hook re-creates every render) sits inside it, never on it.
-        <div className="relative min-w-0" {...{ [DROP_TILE_ATTR]: tile.id }}>
+        <div
+          className={cn('relative min-w-0', pasteTarget && pasteTargetClass)}
+          data-paste-target={pasteTarget ? '' : undefined}
+          {...targetProps}
+          {...{ [MAIN_TILE_ATTR]: tile.id }}
+        >
           {marker}
           {menu}
           <div

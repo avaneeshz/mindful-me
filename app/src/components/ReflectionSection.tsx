@@ -1,28 +1,19 @@
 import { useId, useRef, useState } from 'react'
 import { ImagePlus, Pencil, Trash2 } from 'lucide-react'
-import { ActionMenu, openMenuFromEvent } from '@/components/ui/ActionMenu'
-import { DragStack } from '@/components/ui/DragStack'
-import { MoveOrCopy, PromptWindow } from '@/components/ui/MoveOrCopy'
-import { pointedItem, useCopyPasteKeys } from '@/components/ui/useCopyPasteKeys'
-import { pasteTargetClass, usePasteCategory } from '@/components/ui/usePasteCategory'
-import { StructureMenuItems } from '@/components/StructureMenuItems'
-import { categoryChangedTo } from '@/domain/headerButtons'
-import type { HeaderButtonLayout } from '@/domain/headerButtons'
+import { useCategoryTransfer } from '@/components/useCategoryTransfer'
 import { EditOverlay } from '@/components/editor/EditOverlay'
 import { CardEditPanel } from '@/components/editor/CardEditPanel'
 import { NewCardPanel } from '@/components/editor/NewCardPanel'
 import { StateTileWindow } from '@/components/StateTileWindow'
-import { CardNotesPanel } from '@/components/editor/CardNotesPanel'
 import { AddCategoryControl, AddHeaderButtonChip, CategoryHeading, EditModeToggle } from '@/components/HeaderButtonEditor'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { HiddenInSettingsLink } from '@/components/settings/HiddenItemsPanel'
-import { REORDER_ITEM_ATTR, useSelectableReorder } from '@/components/ui/useSelectableReorder'
+import { REORDER_ITEM_ATTR } from '@/components/ui/useSelectableReorder'
 import { useListReorder } from '@/components/ui/useListReorder'
 import { useEditMode } from '@/state/EditModeContext'
 import { useReflectionCards } from '@/state/useReflectionCards'
 import { useSharedHeaderButtons } from '@/state/HeaderButtonsContext'
 import { useStructureTransfer } from '@/state/useStructureTransfer'
-import { StructureTransferBar } from '@/components/StructureTransferBar'
 import { REFLECTION_CARDS } from '@/data/reflectionCards'
 import { asCategoryGroups } from '@/domain/reflectionCardGroups'
 import { cn } from '@/lib/utils'
@@ -34,15 +25,14 @@ const CARD_ATTR = 'data-state-tile'
 /**
  * The home-screen State Tiles section — the 18-card grid.
  *
- * Tap a tile to open its notes: a box to write a new note and, underneath,
- * every earlier note written on that tile with the date and time it was
- * written, each editable (`CardNotesPanel`). Notes belong to the tile and the
- * signed-in account; they are not mapped to an activity.
+ * Tap a tile to open its window: its own buttons, a box to write a new note and,
+ * underneath, every earlier note written on that tile, each editable. Notes belong
+ * to the tile and the signed-in account; they are not mapped to an activity.
  *
  * In Edit mode tiles can be organised: tap a tile to select it (it wobbles),
  * then drag it — within its category or into another one. The pencil on a
- * tile opens its editor (name, picture, category, position); the bin deletes
- * it. Categories are the user's own named groups, managed the same way the
+ * tile opens its editor (name, picture, category, and the way into its window,
+ * which shares this Edit switch); the bin deletes it. Categories are the user's own named groups, managed the same way the
  * header buttons' are (rename, move, delete, add). Everything dragging does
  * is also a tap in the tile's editor. All of it belongs to the signed-in account.
  */
@@ -64,7 +54,7 @@ export function ReflectionSection({ editMode = false }: { editMode?: boolean }) 
   } = useReflectionCards()
   const { reload: reloadButtons } = useSharedHeaderButtons()
   // A pasted tile brings its own buttons, so both lists are read again.
-  const transfer = useStructureTransfer(() => {
+  const transfer = useStructureTransfer('state-tiles', () => {
     reloadCards()
     reloadButtons()
   })
@@ -73,76 +63,51 @@ export function ReflectionSection({ editMode = false }: { editMode?: boolean }) 
   const [pendingDelete, setPendingDelete] = useState<number | null>(null)
   /** The category an "Add tile" form is open in. */
   const [addingIn, setAddingIn] = useState<string | null>(null)
-  const [openCard, setOpenCard] = useState<number | null>(null)
-  const sectionRef = useRef<HTMLElement>(null)
-  const [menuId, setMenuId] = useState<number | null>(null)
-  /** Dropped in another category: waiting for "move or copy?". */
-  const [pendingDrop, setPendingDrop] = useState<{ layout: HeaderButtonLayout; ids: string[]; groupId: string } | null>(null)
+  /** The tile whose name and picture are being edited (Edit mode). */
+  const [editingCard, setEditingCard] = useState<number | null>(null)
+  /** The tile whose window is open. It stays open when Edit is switched on or off inside it. */
+  const [windowCard, setWindowCard] = useState<number | null>(null)
+  const gridRef = useRef<HTMLDivElement>(null)
   const [orderError, setOrderError] = useState<string | null>(null)
 
   // Failures of a save are shown once, under the section; a new action clears them.
-  function report(task: Promise<{ ok: true } | { ok: false; message: string }>) {
+  async function report(task: Promise<{ ok: true } | { ok: false; message: string }>): Promise<boolean> {
     setOrderError(null)
-    void task.then((result) => {
-      if (!result.ok) setOrderError(result.message)
-    })
+    const result = await task
+    if (!result.ok) setOrderError(result.message)
+    return result.ok
   }
 
   // Edit mode: tap a tile to select it (it wobbles), tap more in the same category to add
   // them, then drag — the selection travels together, within a category or into another.
   // A press that doesn't move only selects; the pencil opens the editor, whose Category
   // picker moves a tile to another category by tapping.
-  const { lanes, selectedIds, draggingId, draggingIds, ghost, itemProps, laneRef, isSelected, wobbles, toggleSelected } = useSelectableReorder({
-    lanes: rows.map((row) => ({ groupId: row.group.id, buttonIds: row.cards.map(String) })),
-    enabled: editMode,
-    onCommit: (layout, ids) => {
-      const before = rows.map((row) => ({ groupId: row.group.id, buttonIds: row.cards.map(String) }))
-      const groupId = transfer.enabled ? categoryChangedTo(before, layout, ids) : null
-      if (groupId) setPendingDrop({ layout, ids, groupId })
-      else report(arrange(layout))
-    },
-    onHold: transfer.enabled ? (id) => setMenuId(Number(id)) : undefined,
+  const board = useCategoryTransfer({
+    noun: 'state tile',
+    rootRef: gridRef,
+    itemAttr: CARD_ATTR,
+    editMode,
+    layout: rows.map((row) => ({ groupId: row.group.id, buttonIds: row.cards.map(String) })),
+    categories: groups.map((g) => ({ id: g.id, label: g.name })),
+    nameOf: (id) => nameFor(Number(id)),
+    onArrange: (layout) => report(arrange(layout)),
+    transfer,
   })
+  const { draggingIds, itemProps, isSelected, wobbles, toggleSelected } = board
   const categoryGroups = asCategoryGroups(groups)
   // A whole category moves by dragging the grip on its heading (or the arrow keys on that grip).
   const categories = useListReorder({
     ids: rows.map((row) => row.group.id),
     enabled: editMode,
-    onReorder: (orderedIds) => report(reorderGroups(orderedIds)),
+    onReorder: (orderedIds) => void report(reorderGroups(orderedIds)),
   })
   const rowById = new Map(rows.map((row) => [row.group.id, row]))
-  const canTransfer = editMode && transfer.enabled
-  const selectedCards = selectedIds.map(Number).filter((n) => Number.isInteger(n))
-  const { pasteTargetId, setPasteTarget, categoryProps } = usePasteCategory(rows.map((row) => row.group.id))
-  const hasCopied = canTransfer && transfer.clipboard?.kind === 'state-tiles'
-  /** The whole selection when the tile is part of it, otherwise just that tile. */
-  const withSelection = (card: number) => (selectedCards.includes(card) ? selectedCards : [card])
-
-  // Ctrl/Cmd + C copies the selected tiles (or the one pointed at), Ctrl/Cmd + V pastes into the category last
-  // clicked (forms only); the bar and the menu do it by tapping.
-  useCopyPasteKeys({
-    enabled: canTransfer,
-    scope: sectionRef,
-    onCopy: () => {
-      const pointed = Number((sectionRef.current && pointedItem(sectionRef.current, CARD_ATTR)) ?? NaN)
-      const cards = selectedCards.length > 0 ? selectedCards : Number.isInteger(pointed) ? [pointed] : []
-      if (cards.length === 0) return false
-      transfer.copyTiles(cards)
-      return true
-    },
-    onPaste: () => {
-      if (!hasCopied || transfer.busy) return false
-      void transfer.pasteTiles(pasteTargetId, false)
-      return true
-    },
-  })
   // A category's name only earns a heading when there is more than one, or while editing them.
   const showHeadings = editMode || rows.filter((row) => row.cards.length > 0).length > 1
   const shownCount = rows.reduce((total, row) => total + row.cards.length, 0)
 
   return (
     <section
-      ref={sectionRef}
       aria-labelledby="reflection-heading"
       className="rounded-lg border border-line bg-surface p-2xl shadow-elevation-1 mobile:p-lg ipad-land:p-lg"
     >
@@ -158,26 +123,9 @@ export function ReflectionSection({ editMode = false }: { editMode?: boolean }) 
         />
       </div>
 
-      {editMode && transfer.enabled && (
-        <div className="mt-lg">
-          <StructureTransferBar
-            kind="state-tiles"
-            selectedCount={selectedCards.length}
-            clipboard={transfer.clipboard}
-            targets={groups.map((g) => ({ id: g.id, label: g.name }))}
-            targetId={pasteTargetId}
-            onTargetChange={setPasteTarget}
-            busy={transfer.busy}
-            message={transfer.message}
-            onCopy={() => transfer.copyTiles(selectedCards)}
-            onPaste={(targetId, withLog) => void transfer.pasteTiles(targetId, withLog)}
-          />
-        </div>
-      )}
-
-      <div className="mt-xl flex flex-col mobile:mt-lg">
+      <div ref={gridRef} className="mt-xl flex flex-col mobile:mt-lg">
         {categories.order.flatMap((groupId) => rowById.get(groupId) ?? []).map((row, index) => {
-          const ids = lanes.find((lane) => lane.groupId === row.group.id)?.buttonIds ?? []
+          const ids = row.cards.map(String)
           if (ids.length === 0 && !editMode) return null
           const headingId = `${idBase}-${row.group.id}`
           const category = categoryGroups.find((g) => g.id === row.group.id)!
@@ -189,12 +137,11 @@ export function ReflectionSection({ editMode = false }: { editMode?: boolean }) 
               style={moving.style}
               data-dragging={moving['data-dragging']}
               aria-labelledby={showHeadings ? headingId : 'reflection-heading'}
-              {...(canTransfer ? categoryProps(row.group.id) : null)}
-              data-paste-target={hasCopied && pasteTargetId === row.group.id ? '' : undefined}
+              {...board.sectionProps(row.group.id)}
               className={cn(
                 'flex flex-col gap-sm border-t border-line-soft py-md first:border-t-0 first:pt-0 last:pb-0',
                 categories.draggingId === row.group.id && 'rounded-md border-t-0 bg-surface shadow-elevation-2',
-                hasCopied && pasteTargetId === row.group.id && pasteTargetClass,
+                board.sectionClass(row.group.id),
               )}
             >
               {showHeadings && (
@@ -207,12 +154,11 @@ export function ReflectionSection({ editMode = false }: { editMode?: boolean }) 
                   headingId={headingId}
                   handle={categories.handleProps(row.group.id)}
                   noun="tile"
-                  onRename={(name) => report(renameGroup(row.group.id, name))}
-                  onDelete={() => report(deleteGroup(row.group.id))}
+                  onRename={(name) => void report(renameGroup(row.group.id, name))}
+                  onDelete={() => void report(deleteGroup(row.group.id))}
                 />
               )}
               <div
-                ref={editMode ? laneRef(row.group.id) : undefined}
                 role="group"
                 aria-label={showHeadings ? row.group.name : sectionName('stateTiles')}
                 className={cn('grid grid-cols-9 gap-md mobile:grid-cols-3 mobile:gap-sm', editMode && 'min-h-[96px]')}
@@ -221,19 +167,16 @@ export function ReflectionSection({ editMode = false }: { editMode?: boolean }) 
                   const number = Number(id)
                   const card = REFLECTION_CARDS.find((c) => c.number === number) ?? { number, title: `Card ${number}`, subtitle: '', image: '' }
                   const title = nameFor(card.number)
-                  const isOpen = openCard === card.number
-                  // Outside Edit mode a tile opens its full-screen window; Edit mode still edits the tile itself.
-                  const fullScreen = !editMode
+                  // Outside Edit mode a tile opens its full-screen window; in Edit mode its pencil opens its editor.
+                  const isOpen = editMode ? editingCard === card.number : windowCard === card.number
                   const selected = editMode && isSelected(id)
                   const dragProps = editMode ? itemProps(id) : null
-                  // While several travel together their own slots are placeholders showing where they'll land.
-                  const inGroupDrag = draggingIds.length > 1 && draggingIds.includes(id)
                   return (
                     <EditOverlay
                       key={card.number}
-                      open={isOpen && !fullScreen}
-                      onOpenChange={(next) => setOpenCard(next ? card.number : null)}
-                      label={editMode ? `Edit ${title}` : `Notes: ${title}`}
+                      open={isOpen && editMode}
+                      onOpenChange={(next) => setEditingCard(next ? card.number : null)}
+                      label={`Edit ${title}`}
                       anchor={
                         // The popover's anchor stays a plain, stable element; the drag wrapper (whose
                         // ref the drag hook re-creates every render) sits inside it, never on it.
@@ -242,17 +185,14 @@ export function ReflectionSection({ editMode = false }: { editMode?: boolean }) 
                             className={cn(
                               'relative min-w-0 select-none rounded-md transition-opacity duration-200',
                               selected && 'shadow-elevation-2',
-                              inGroupDrag && 'opacity-40',
-                              editMode && draggingId === id && 'shadow-elevation-2',
+                              draggingIds.includes(id) && 'opacity-40',
                             )}
                             {...(dragProps
                               ? {
                                   ref: dragProps.ref,
                                   onPointerDown: dragProps.onPointerDown,
                                   onClickCapture: dragProps.onClickCapture,
-                                  onContextMenu: transfer.enabled
-                                    ? (event: React.MouseEvent) => openMenuFromEvent(event, () => setMenuId(card.number))
-                                    : undefined,
+                                  onContextMenu: board.onContextMenu(id),
                                   [CARD_ATTR]: card.number,
                                   style: dragProps.style,
                                   'data-dragging': dragProps['data-dragging'],
@@ -261,6 +201,7 @@ export function ReflectionSection({ editMode = false }: { editMode?: boolean }) 
                                 }
                               : null)}
                           >
+                            {board.marker(row.group.id, position, ids.length, 16)}
                             {/* The wobble sits on this inner element, not the draggable one, so it never
                                 fights the drag's own transform. Only selected tiles wobble, and they
                                 hold still while being dragged. */}
@@ -273,7 +214,7 @@ export function ReflectionSection({ editMode = false }: { editMode?: boolean }) 
                                 // In Edit mode a press (mouse or finger) is handled by the wrapper — a tap selects,
                                 // a drag moves. A click with no pointer (`detail` 0) is the keyboard, so Enter/Space select.
                                 onClick={(event) => {
-                                  if (!editMode) setOpenCard(card.number)
+                                  if (!editMode) setWindowCard(card.number)
                                   else if (event.detail === 0) toggleSelected(id)
                                 }}
                                 aria-label={editMode ? `${title} — select to move` : `${title} — notes`}
@@ -301,31 +242,7 @@ export function ReflectionSection({ editMode = false }: { editMode?: boolean }) 
                                 <p className="border-t border-line px-sm py-sm text-center text-note font-semibold leading-snug text-ink">{title}</p>
                               </button>
                             </div>
-                            {fullScreen && (
-                              <StateTileWindow
-                                card={card.number}
-                                title={title}
-                                open={isOpen}
-                                onOpenChange={(next) => setOpenCard(next ? card.number : null)}
-                              />
-                            )}
-                            {editMode && transfer.enabled && (
-                              <ActionMenu open={menuId === card.number} onOpenChange={(open) => setMenuId(open ? card.number : null)} label={`${title} actions`}>
-                                <StructureMenuItems
-                                  kind="state-tiles"
-                                  count={withSelection(card.number).length}
-                                  clipboard={transfer.clipboard}
-                                  onCopy={() => {
-                                    setMenuId(null)
-                                    transfer.copyTiles(withSelection(card.number))
-                                  }}
-                                  onPaste={(withLog) => {
-                                    setMenuId(null)
-                                    void transfer.pasteTiles(row.group.id, withLog)
-                                  }}
-                                />
-                              </ActionMenu>
-                            )}
+                            {board.itemMenu(id, row.group.id)}
                             {editMode && (
                               <span data-reorder-ignore="">
                                 {/* Edit on the top-left corner, Delete on the top-right — the same two corners as the header buttons. */}
@@ -333,7 +250,7 @@ export function ReflectionSection({ editMode = false }: { editMode?: boolean }) 
                                   type="button"
                                   aria-label={`Edit ${title}`}
                                   aria-expanded={isOpen}
-                                  onClick={() => setOpenCard(card.number)}
+                                  onClick={() => setEditingCard(card.number)}
                                   className={cn(cornerControl, 'left-xs')}
                                 >
                                   <Pencil aria-hidden="true" className="size-[12px]" />
@@ -352,11 +269,14 @@ export function ReflectionSection({ editMode = false }: { editMode?: boolean }) 
                         </div>
                       }
                     >
-                      {editMode ? (
-                        <CardEditPanel card={card.number} onClose={() => setOpenCard(null)} />
-                      ) : (
-                        <CardNotesPanel card={card.number} title={title} open={isOpen} />
-                      )}
+                      <CardEditPanel
+                        card={card.number}
+                        onClose={() => setEditingCard(null)}
+                        onOpenInside={() => {
+                          setEditingCard(null)
+                          setWindowCard(card.number)
+                        }}
+                      />
                     </EditOverlay>
                   )
                 })}
@@ -382,7 +302,7 @@ export function ReflectionSection({ editMode = false }: { editMode?: boolean }) 
           <div className="pt-sm" data-reorder-ignore="">
             <AddCategoryControl
               groups={categoryGroups}
-              onAdd={(name) => report(addGroup(name))}
+              onAdd={(name) => void report(addGroup(name))}
             />
           </div>
         )}
@@ -393,22 +313,8 @@ export function ReflectionSection({ editMode = false }: { editMode?: boolean }) 
         </p>
       )}
       {editMode && <HiddenInSettingsLink count={hiddenCards.length} noun="state tile" />}
-      <DragStack ghost={ghost} label={ghost ? nameFor(Number(ghost.primaryId)) : ''} />
-      <PromptWindow open={pendingDrop !== null} onCancel={() => setPendingDrop(null)}>
-        {pendingDrop && (
-          <MoveOrCopy
-            title={`${pendingDrop.ids.length === 1 ? `“${nameFor(Number(pendingDrop.ids[0]))}”` : `${pendingDrop.ids.length} tiles`} to ${groups.find((g) => g.id === pendingDrop.groupId)?.name ?? 'that category'}`}
-            busy={transfer.busy}
-            offerLog
-            onCancel={() => setPendingDrop(null)}
-            onAnswer={(mode, withLog) => {
-              setPendingDrop(null)
-              if (mode === 'move') report(arrange(pendingDrop.layout))
-              else void transfer.copyTilesTo(pendingDrop.ids.map(Number), pendingDrop.groupId, withLog)
-            }}
-          />
-        )}
-      </PromptWindow>
+      {board.overlays}
+      {windowCard !== null && <StateTileWindow card={windowCard} title={nameFor(windowCard)} open onOpenChange={(next) => !next && setWindowCard(null)} />}
       <ConfirmDialog
         open={pendingDelete !== null}
         title="Are you sure you want to delete this tile?"
@@ -423,8 +329,8 @@ export function ReflectionSection({ editMode = false }: { editMode?: boolean }) 
           const card = pendingDelete
           setPendingDelete(null)
           if (card === null) return
-          setOpenCard((open) => (open === card ? null : open))
-          report(hideCard(card))
+          setEditingCard((open) => (open === card ? null : open))
+          void report(hideCard(card))
         }}
       />
       {orderError && (

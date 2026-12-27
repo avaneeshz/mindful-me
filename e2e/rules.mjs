@@ -20,6 +20,12 @@ await row('copying into a form tile opens it as a list', async () => {
   await rpc('copy_activity', { p_source_id: activityId('Bath ritual'), p_tile_id: tileId('Oral Care') })
   return [activitiesOf('Oral Care') === 'Oral Care, Bath ritual (1)' && !mainRow().includes('Oral Care*'), activitiesOf('Oral Care')]
 })
+await row('a tile that became a list goes back to a form only once it holds one activity again', async () => {
+  const tooSoon = await refused(rpc('restore_form_tile', { p_id: tileId('Oral Care') }))
+  await rpc('delete_activity', { p_id: activityId('Bath ritual (1)') })
+  await rpc('restore_form_tile', { p_id: tileId('Oral Care') })
+  return [tooSoon.includes('direct_tile_holds_one') && mainRow().includes('Oral Care*'), `${tooSoon} / ${mainRow()}`]
+})
 await row('a copy from frame 1 can become a main tile in frame 2; a move cannot', async () => {
   const source = activityId('Bath ritual')
   const moved = await refused(rpc('convert_activity_to_tile', { p_activity_id: source, p_copy: false, p_tile_id: randomUUID() }, 2))
@@ -36,6 +42,7 @@ await row('nobody can paste into, or empty out, someone else’s tiles', async (
   const results = [
     await refused(rpc('copy_activity', { p_source_id: activityId('Bath ritual'), p_tile_id: theirs })),
     await refused(rpc('move_activity', { p_id: activityId('Bath ritual'), p_tile_id: theirs })),
+    await refused(rpc('restore_form_tile', { p_id: theirs })),
     await refused(rpc('convert_tile_to_activity', { p_tile_id: theirs, p_target_tile_id: tileId('Home & Chores') })),
   ]
   const still = sql(`select direct from tiles where id='${theirs}'`)

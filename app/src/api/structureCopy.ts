@@ -2,8 +2,9 @@ import { supabase } from '@/lib/supabaseClient'
 import { generateId } from '@/domain/scheduling'
 import { isPermanentRejection, rejectionMessage } from '@/domain/serverRejection'
 
+/** `id` is the new button's id, or the new state tile's card number. */
 export type CopyStructureResult =
-  | { ok: true }
+  | { ok: true; id: string }
   | { ok: false; reason: 'not_found' | 'missing_activity' | 'invalid_target' | 'limit' | 'unreachable' }
   | { ok: false; reason: 'rejected'; message: string }
 
@@ -27,14 +28,15 @@ export async function apiCopyHeaderButton(
   withLog: boolean,
 ): Promise<CopyStructureResult> {
   if (!supabase) return { ok: false, reason: 'unreachable' }
+  const id = generateId()
   const { error } = await supabase.rpc('copy_header_button', {
     p_source_id: sourceId,
     p_group_id: groupId,
     p_tile_card: tileCard,
     p_with_log: withLog,
-    p_new_id: generateId(),
+    p_new_id: id,
   })
-  if (!error) return { ok: true }
+  if (!error) return { ok: true, id }
   const reason = reasonFor(error.message)
   if (reason === 'unreachable') {
     if (isPermanentRejection(error)) return { ok: false, reason: 'rejected', message: rejectionMessage(error, 'button') }
@@ -55,13 +57,13 @@ export async function apiCopyStateTile(
   withLog: boolean,
 ): Promise<CopyStructureResult> {
   if (!supabase) return { ok: false, reason: 'unreachable' }
-  const { error } = await supabase.rpc('copy_state_tile', {
+  const { data, error } = await supabase.rpc('copy_state_tile', {
     p_source_card: card,
     p_source_frame: sourceFrame,
     p_group_id: groupId,
     p_with_log: withLog,
   })
-  if (!error) return { ok: true }
+  if (!error) return { ok: true, id: String(data) }
   const reason = reasonFor(error.message)
   if (reason === 'unreachable') {
     if (isPermanentRejection(error)) return { ok: false, reason: 'rejected', message: rejectionMessage(error, 'state tile') }

@@ -24,6 +24,13 @@ function renderRow(overrides: Partial<ComponentProps<typeof TileRow>> = {}): str
   )
 }
 
+describe('the everyday row only logs', () => {
+  it('offers no copying, pasting, moving or selecting: those are in Edit mode', () => {
+    const html = renderRow()
+    expect(html).not.toMatch(/Paste|Copy|Move to|Select|draggable|More actions/)
+  })
+})
+
 describe('the 9-tile row stays mounted regardless of slot capacity', () => {
   it('renders all 9 tiles when the slot has room', () => {
     const html = renderRow({ atCapacity: false })

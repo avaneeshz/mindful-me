@@ -174,3 +174,13 @@ export async function apiConvertTileToActivity(tileId: string, targetTileId: str
   const { error } = await supabase.rpc('convert_tile_to_activity', { p_tile_id: tileId, p_target_tile_id: targetTileId })
   return error ? convertFailure(error.message) : { ok: true }
 }
+
+/** Undo of "a form tile became a list": it opens its one activity's form again. False when it holds more than one. */
+export async function apiRestoreFormTile(id: string): Promise<boolean> {
+  if (!supabase) return false
+  const { error } = await supabase.rpc('restore_form_tile', { p_id: id })
+  if (!error) return true
+  // eslint-disable-next-line no-console
+  console.warn('[tiles] restore_form_tile failed', error.message)
+  return false
+}

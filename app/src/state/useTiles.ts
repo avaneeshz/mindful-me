@@ -41,7 +41,8 @@ export interface UseTilesResult {
   setTileColor: (id: string, color: string | null) => void
   hideTile: (id: string) => void
   unhideTile: (id: string) => void
-  reorder: (orderedIds: string[]) => void
+  /** Resolves with whether the server kept the new order. */
+  reorder: (orderedIds: string[]) => Promise<boolean>
   /** Resolves once the server has confirmed the delete. See `apiDeleteTile`'s `reason` for why it might not have happened. */
   deleteTile: (id: string) => Promise<{ ok: true } | { ok: false; reason: 'has_history' | 'unreachable' }>
   /** Re-reads the tiles from the server (after a server-side change such as making a main tile). */
@@ -192,15 +193,15 @@ export function useTiles(): UseTilesResult {
   const hideTile = useCallback((id: string) => setHidden(id, true), [setHidden])
   const unhideTile = useCallback((id: string) => setHidden(id, false), [setHidden])
 
-  const reorder = useCallback((orderedIds: string[]): void => {
+  const reorder = useCallback(async (orderedIds: string[]): Promise<boolean> => {
     const orderIndex = new Map(orderedIds.map((id, index) => [id, index]))
     const apply = () => setTiles((prev) => prev.map((t) => (orderIndex.has(t.id) ? { ...t, sortOrder: orderIndex.get(t.id)! } : t)))
     if (!supabaseConfigured) {
       apply()
-      return
+      return true
     }
     const previousOrder = new Map(tilesRef.current.map((t) => [t.id, t.sortOrder]))
-    void serverWrite({
+    const saved = await serverWrite({
       failure: 'Couldn’t save the new tile order.',
       label: 'Reorder tiles',
       key: 'tile:order',
@@ -208,6 +209,7 @@ export function useTiles(): UseTilesResult {
       rollback: () => setTiles((prev) => prev.map((t) => (previousOrder.has(t.id) ? { ...t, sortOrder: previousOrder.get(t.id)! } : t))),
       run: async () => fromBoolean(await apiReorderTiles(orderedIds)),
     })
+    return saved.ok
   }, [])
 
   const deleteTile = useCallback(

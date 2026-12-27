@@ -1,3 +1,4 @@
+import { ActionNoticeBar } from '@/components/ActionNoticeBar'
 import { AnimatePresence, motion } from 'motion/react'
 import { CircleAlert, X } from 'lucide-react'
 import { useWriteFailures } from '@/state/useWriteFailures'
@@ -6,7 +7,8 @@ import { dismissWriteFailure, MAX_WRITE_FAILURES, retryAllWriteFailures } from '
 /**
  * One notice for each change that didn't save: what failed, why, and a Retry
  * where trying again can help. A notice stays until the user retries or closes
- * it, so a failure is never missed. Mounted once, near the root.
+ * it, so a failure is never missed. The message of the last copy, paste or move
+ * (`ActionNoticeBar`) sits below them, in the same place. Mounted once, near the root.
  */
 export function WriteFailureNotices() {
   const failures = useWriteFailures()
@@ -76,6 +78,7 @@ export function WriteFailureNotices() {
           ) : null}
         </div>
       ) : null}
+      <ActionNoticeBar />
     </div>
   )
 }
