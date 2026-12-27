@@ -18,6 +18,7 @@ You need Postgres 16+ with `btree_gist` and `pgcrypto`, the [PostgREST](https://
 | `activities.mjs [touch]` | The everyday screen only logs: nothing drags, nothing has a menu |
 | `edit-drag.mjs [touch]` | Edit mode: dragging activities and main tiles, and Undo of each |
 | `edit-menu.mjs [touch]` | Edit mode: menus, pasting, empty space |
+| `subtypes.mjs [touch]` | The same for the subtypes inside an activity |
 | `keyboard.mjs` | Ctrl/Cmd + C, V and Z |
 | `header.mjs [touch]` | Header buttons, state tiles, and the window inside a state tile |
 | `rules.mjs` | What the server allows, and that logged history follows a move |

@@ -193,8 +193,7 @@ export function HiddenInSettingsLink({ count, noun }: { count: number; noun: str
       to={`/settings#${HIDDEN_ITEMS_ANCHOR}`}
       className="self-start text-caption font-semibold text-ink-dim underline-offset-2 transition-colors hover:text-ink hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
     >
-      {count} hidden {noun}
-      {count === 1 ? '' : 's'} · restore in Settings
+      {count} hidden {count === 1 ? noun : `${noun.replace(/y$/, 'ie')}s`} · restore in Settings
     </Link>
   )
 }

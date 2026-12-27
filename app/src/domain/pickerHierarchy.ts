@@ -39,6 +39,31 @@ export interface ActivityRow {
   secondNoteLabel?: string | null
 }
 
+/** Where an activity sits, or is going: in a tile's list, or inside another activity as a subtype. */
+export type ActivityPlace = { tileId: string } | { parentId: string }
+
+export function placeOf(row: Pick<ActivityRow, 'tileId' | 'parentId'>): ActivityPlace | null {
+  if (row.parentId !== null) return { parentId: row.parentId }
+  return row.tileId === null ? null : { tileId: row.tileId }
+}
+
+export function isSamePlace(a: ActivityPlace | null, b: ActivityPlace | null): boolean {
+  if (!a || !b) return false
+  return 'tileId' in a ? 'tileId' in b && a.tileId === b.tileId : 'parentId' in b && a.parentId === b.parentId
+}
+
+/** Everything directly in a place, in order, hidden ones included. */
+export function rowsIn(activities: readonly ActivityRow[], place: ActivityPlace): ActivityRow[] {
+  return activities
+    .filter((a) => isSamePlace(placeOf(a), place))
+    .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name))
+}
+
+/** Whether putting `id` in `place` would put it inside itself. */
+export function isInsideItself(activities: readonly ActivityRow[], id: string, place: ActivityPlace): boolean {
+  return 'parentId' in place && collectSubtreeIds(activities, id).includes(place.parentId)
+}
+
 export interface ActivityNode extends ActivityRow {
   children: ActivityNode[]
 }
