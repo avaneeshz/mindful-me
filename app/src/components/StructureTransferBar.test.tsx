@@ -7,6 +7,8 @@ const base = {
     { id: 'g1', label: 'Morning' },
     { id: 'g2', label: 'Evening' },
   ],
+  targetId: 'g2',
+  onTargetChange: vi.fn(),
   busy: false,
   message: null,
   onCopy: vi.fn(),
@@ -14,11 +16,13 @@ const base = {
 }
 
 describe('StructureTransferBar', () => {
-  it('renders nothing with no selection, nothing copied and no message', () => {
+  it('keeps its place with nothing selected: a hint and a disabled Copy', () => {
     const html = renderToStaticMarkup(
       <StructureTransferBar {...base} kind="header-buttons" selectedCount={0} clipboard={null} />,
     )
-    expect(html).toBe('')
+    expect(html).toMatch(/disabled=""[^>]*>.*Copy/)
+    expect(html).toContain('Select buttons to copy')
+    expect(html).not.toContain('Paste')
   })
 
   it('offers Copy for a selection', () => {
@@ -40,7 +44,8 @@ describe('StructureTransferBar', () => {
     )
     expect(html).toContain('Paste 1 state tile (forms only)')
     expect(html).toContain('Paste with log data')
-    expect(html).toContain('Evening')
+    expect(html).toMatch(/selected=""[^>]*>Evening/)
+    expect(html).toContain('Click a category to paste into it.')
   })
 
   it('ignores a clipboard of the other kind and disables while busy', () => {
@@ -52,7 +57,7 @@ describe('StructureTransferBar', () => {
         clipboard={{ kind: 'state-tiles', frame: 1, cards: [19] }}
       />,
     )
-    expect(other).toBe('')
+    expect(other).not.toContain('Paste')
     const busy = renderToStaticMarkup(
       <StructureTransferBar
         {...base}

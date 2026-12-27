@@ -1,7 +1,13 @@
+import type { ReactNode } from 'react'
 import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { TileDto } from '@/api/tiles'
-import { DropChoice, DropTargets, MainTileChoice, TileChooser, TransferToolbar } from './ActivityTransferUI'
+import * as Dialog from '@radix-ui/react-dialog'
+import { MoveOrCopy } from '@/components/ui/MoveOrCopy'
+import { InsertMarker, TileButtons, TileChooser, TransferToolbar } from './ActivityTransferUI'
+
+/** These live in a dialog, which they name. */
+const inDialog = (node: ReactNode) => renderToStaticMarkup(<Dialog.Root open>{node}</Dialog.Root>)
 
 const noop = () => {}
 const tile = (id: string, label: string): TileDto => ({ id, label, iconKey: 'sleep', sortOrder: 0, hidden: false, color: null })
@@ -50,9 +56,7 @@ describe('TransferToolbar', () => {
 
 describe('TileChooser', () => {
   it('lists every tile except the one the activities are in', () => {
-    const html = renderToStaticMarkup(
-      <TileChooser mode="move" count={2} tiles={TILES} currentTileId="a" busy={false} onChoose={noop} onCancel={noop} />,
-    )
+    const html = inDialog(<TileChooser title="Move 2 activities to…" tiles={TILES} currentTileId="a" busy={false} onChoose={noop} onCancel={noop} />)
     expect(html).toContain('Move 2 activities to…')
     expect(html).toContain('Work')
     expect(html).toContain('Food')
@@ -60,57 +64,38 @@ describe('TileChooser', () => {
   })
 
   it('says so when there is nowhere to go', () => {
-    const html = renderToStaticMarkup(
-      <TileChooser mode="copy" count={1} tiles={[tile('a', 'Sleep')]} currentTileId="a" busy={false} onChoose={noop} onCancel={noop} />,
-    )
+    const html = inDialog(<TileChooser title="Copy" tiles={[tile('a', 'Sleep')]} currentTileId="a" busy={false} onChoose={noop} onCancel={noop} />)
     expect(html).toContain('There is no other tile to choose.')
+  })
+
+  it('offers form tiles too, and says they become a list', () => {
+    const html = renderToStaticMarkup(<TileButtons tiles={[{ ...tile('f', 'Oral Care'), direct: true }]} disabled={false} onPick={noop} />)
+    expect(html).toContain('Oral Care')
+    expect(html).toContain('will open a list with both')
+    expect(renderToStaticMarkup(<TileButtons tiles={TILES} disabled={false} onPick={noop} />)).not.toContain('will open a list')
   })
 })
 
 describe('drag and drop', () => {
-  it('shows drop targets for the other tiles only', () => {
-    const html = renderToStaticMarkup(<DropTargets tiles={TILES} currentTileId="b" onDropOn={noop} />)
-    expect(html).toContain('Drop on a tile to move or copy it there')
-    expect(html).toContain('Sleep')
-    expect(html).not.toContain('>Work<')
+  it('asks whether something dropped moves or copies, with the log data only where it can come along', () => {
+    const ask = (offerLog: boolean) => inDialog(<MoveOrCopy title="“Oral Care” to Work" busy={false} offerLog={offerLog} onAnswer={noop} onCancel={noop} />)
+    expect(ask(false)).toContain('“Oral Care” to Work')
+    expect(ask(false)).toMatch(/Cancel.*Copy.*Move/)
+    expect(ask(false)).not.toContain('log data')
+    expect(ask(true)).toContain('Include log data')
   })
 
-  it('asks whether a dropped activity moves or copies', () => {
-    const html = renderToStaticMarkup(
-      <DropChoice count={1} tileLabel="Work" busy={false} onMove={noop} onCopy={noop} onCancel={noop} />,
-    )
-    expect(html).toContain('1 activity to Work')
-    expect(html).toContain('Move')
-    expect(html).toContain('Copy')
+  it('marks the gap before an item, and the one after the last', () => {
+    const shown = (gap: number, index: number) =>
+      renderToStaticMarkup(<InsertMarker drop={{ kind: 'insert', index: gap }} index={index} count={3} />) !== ''
+    expect([0, 1, 2].filter((i) => shown(1, i))).toEqual([1])
+    expect([0, 1, 2].filter((i) => shown(3, i))).toEqual([2])
+    expect(renderToStaticMarkup(<InsertMarker drop={{ kind: 'into', id: 'a' }} index={0} count={3} />)).toBe('')
   })
 })
 
 describe('main tiles', () => {
-  it('offers a main-row drop target next to the tiles', () => {
-    const html = renderToStaticMarkup(<DropTargets tiles={TILES} currentTileId="b" onDropOn={noop} onDropOnMainRow={noop} />)
-    expect(html).toContain('Main row — make it a main tile')
-  })
-
-  it('shows the main-row target even when there is no other tile', () => {
-    const html = renderToStaticMarkup(<DropTargets tiles={[tile('b', 'Work')]} currentTileId="b" onDropOn={noop} onDropOnMainRow={noop} />)
-    expect(html).toContain('Main row')
-  })
-
-  it('asks whether the original stays', () => {
-    const html = renderToStaticMarkup(<MainTileChoice count={2} busy={false} onMove={noop} onCopy={noop} onCancel={noop} />)
-    expect(html).toContain('Make 2 activities into main tiles?')
-    expect(html).toContain('Keep original (copy)')
-    expect(html).toContain('Move')
-  })
-
   it('has a Main tile action while selecting', () => {
     expect(toolbar({ selecting: true, selectedCount: 1 })).toContain('Main tile…')
-  })
-
-  it('titles the tile chooser for moving a main tile back', () => {
-    const html = renderToStaticMarkup(
-      <TileChooser mode="move" count={1} title="Move it back into a tile…" tiles={TILES} currentTileId="a" busy={false} onChoose={noop} onCancel={noop} />,
-    )
-    expect(html).toContain('Move it back into a tile…')
   })
 })

@@ -12,6 +12,7 @@ import {
   isUuid,
   moveId,
   applyLayout,
+  categoryChangedTo,
   groupHeaderButtons,
   layoutAfterMove,
   layoutAfterMoveMany,
@@ -506,5 +507,22 @@ describe('button pages', () => {
     expect(new Set(scopes).size).toBe(scopes.length)
     for (const scope of scopes) expect(scope).toBeGreaterThan(18 + MAX_CUSTOM_CARDS)
     for (const scope of scopes) expect(scope).toBeLessThanOrEqual(500)
+  })
+})
+
+describe('categoryChangedTo', () => {
+  const before = [
+    { groupId: 'g1', buttonIds: ['a', 'b'] },
+    { groupId: 'g2', buttonIds: ['c'] },
+  ]
+  it('is null for a new order inside a category', () => {
+    expect(categoryChangedTo(before, [{ groupId: 'g1', buttonIds: ['b', 'a'] }, before[1]!], ['a'])).toBeNull()
+  })
+  it('names the category something was dropped into', () => {
+    const after = [
+      { groupId: 'g1', buttonIds: ['b'] },
+      { groupId: 'g2', buttonIds: ['c', 'a'] },
+    ]
+    expect(categoryChangedTo(before, after, ['c', 'a'])).toBe('g2')
   })
 })

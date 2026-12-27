@@ -1,12 +1,12 @@
-import { useEffect, useId, type ReactNode } from 'react'
-import * as Popover from '@radix-ui/react-popover'
-import { ClipboardPaste, Copy } from 'lucide-react'
-import { MenuItem } from '@/components/ui/MenuItem'
-import { useLongPressMenu } from '@/components/ui/useLongPressMenu'
-import { createPortal } from 'react-dom'
+import { useId, useRef, useState, type ReactNode } from 'react'
+import { ActionMenu, openMenuFromEvent } from '@/components/ui/ActionMenu'
+import { DragStack } from '@/components/ui/DragStack'
+import { MoveOrCopy, PromptWindow } from '@/components/ui/MoveOrCopy'
+import { pointedItem, useCopyPasteKeys } from '@/components/ui/useCopyPasteKeys'
+import { pasteTargetClass, usePasteCategory } from '@/components/ui/usePasteCategory'
+import { StructureMenuItems } from '@/components/StructureMenuItems'
 import { AddCategoryControl, AddHeaderButtonChip, CategoryHeading, EditModeControls } from '@/components/HeaderButtonEditor'
-import { layoutFromRows, type HeaderButtonConfig, type HeaderButtonGroup, type HeaderButtonLayout } from '@/domain/headerButtons'
-import type { DragGhost } from '@/components/ui/usePointerReorder'
+import { categoryChangedTo, layoutFromRows, type HeaderButtonConfig, type HeaderButtonGroup, type HeaderButtonLayout } from '@/domain/headerButtons'
 import { REORDER_ITEM_ATTR, useSelectableReorder } from '@/components/ui/useSelectableReorder'
 import { useListReorder } from '@/components/ui/useListReorder'
 import { StructureTransferBar } from '@/components/StructureTransferBar'
@@ -20,6 +20,9 @@ import { cn } from '@/lib/utils'
  * new spot, in its own category or any other. The same moves are available by
  * tapping: a button's Edit form has a Category picker. A whole category is
  * moved by dragging the grip on its heading (or the arrow keys on that grip).
+ *
+ * Dropping in another category asks whether to move or copy. A paste goes into the category last
+ * clicked, which is highlighted while something is copied.
  */
 export function HeaderButtonBoard({
   rows,
@@ -65,53 +68,57 @@ export function HeaderButtonBoard({
   // stays through the drag and after the drop, so it can be found again among
   // dozens, and clears when you press anywhere outside the buttons, press
   // Escape, or leave Edit mode. (All of that lives in `useSelectableReorder`.)
+  const boardRef = useRef<HTMLDivElement>(null)
+  const [menuId, setMenuId] = useState<string | null>(null)
+  const [pendingDrop, setPendingDrop] = useState<{ layout: HeaderButtonLayout; ids: string[]; groupId: string } | null>(null)
+  const arrangeAndShow = (layout: HeaderButtonLayout, ids: readonly string[]) => {
+    onArrange(layout)
+    // The drop may have moved it out of view; bring it back into view.
+    const id = ids[0]
+    if (id) {
+      requestAnimationFrame(() => {
+        document.querySelector(`[data-header-button-id="${id}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+      })
+    }
+  }
   const { lanes, selectedIds, draggingId, draggingIds, ghost, itemProps, laneRef, isSelected, wobbles } = useSelectableReorder({
     lanes: layoutFromRows(rows),
     enabled: editMode,
-    onCommit: (layout, selectedIds) => {
-      onArrange(layout)
-      // The drop may have moved it out of view; bring it back into view.
-      const id = selectedIds[0]
-      if (id) {
-        requestAnimationFrame(() => {
-          document.querySelector(`[data-header-button-id="${id}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-        })
-      }
+    onCommit: (layout, ids) => {
+      const groupId = transfer?.enabled ? categoryChangedTo(layoutFromRows(rows), layout, ids) : null
+      if (groupId) setPendingDrop({ layout, ids, groupId })
+      else arrangeAndShow(layout, ids)
+    },
+    onHold: transfer?.enabled ? setMenuId : undefined,
+  })
+
+  const canTransfer = editMode && !!transfer?.enabled
+  const { pasteTargetId, setPasteTarget, categoryProps } = usePasteCategory(rows.map((row) => row.group.id))
+  const hasCopied = canTransfer && transfer?.clipboard?.kind === 'header-buttons'
+  /** The whole selection when `id` is part of it, otherwise just that button. */
+  const withSelection = (id: string) => (selectedIds.includes(id) ? selectedIds : [id])
+
+  // Ctrl/Cmd + C copies the selected buttons (or the one pointed at), Ctrl/Cmd + V pastes into the category
+  // last clicked — forms only. The bar and the menu do the same by tapping, and offer the log data.
+  useCopyPasteKeys({
+    enabled: canTransfer,
+    scope: boardRef,
+    onCopy: () => {
+      const pointed = boardRef.current && pointedItem(boardRef.current, 'data-header-button-id')
+      const ids = selectedIds.length > 0 ? selectedIds : pointed ? [pointed] : []
+      if (ids.length === 0) return false
+      transfer?.copyButtons(ids)
+      return true
+    },
+    onPaste: () => {
+      if (!hasCopied || transfer?.busy) return false
+      void transfer?.pasteButtons(pasteTargetId, tileCard, false)
+      return true
     },
   })
 
-  // Ctrl/Cmd + C copies the selected buttons, Ctrl/Cmd + V pastes them into the selection's category
-  // (or the first one) — forms only. The bar below does the same by tapping, and offers the log data.
-  const selectedGroupId = rows.find((row) => row.buttons.some((b) => b.id === selectedIds[0]))?.group.id ?? null
-  const pasteTarget = selectedGroupId ?? groups[0]?.id ?? null
-
-  // Long press (or right-click) on a button opens its menu: Copy, and Paste into its category. It copies the
-  // whole selection when the pressed button is part of it, otherwise just that button.
-  const { menuId, setMenuId, startPress, movePress, cancelPress, openOnContextMenu } = useLongPressMenu<string>({
-    enabled: editMode && !!transfer?.enabled,
-  })
-  const copyFrom = (id: string) => transfer?.copyButtons(selectedIds.includes(id) ? selectedIds : [id])
-  const groupOf = (id: string) => rows.find((row) => row.buttons.some((b) => b.id === id))?.group.id ?? pasteTarget
-  useEffect(() => {
-    if (!editMode || !transfer?.enabled) return
-    const onKey = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey) || event.altKey) return
-      const el = event.target as HTMLElement | null
-      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return
-      if (event.key === 'c' && selectedIds.length > 0) {
-        event.preventDefault()
-        transfer.copyButtons(selectedIds)
-      } else if (event.key === 'v' && transfer.clipboard?.kind === 'header-buttons' && !transfer.busy) {
-        event.preventDefault()
-        void transfer.pasteButtons(pasteTarget, tileCard, false)
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [editMode, transfer, selectedIds, pasteTarget, tileCard])
-
   return (
-    <div className="flex flex-col">
+    <div ref={boardRef} className="flex flex-col">
       {editMode && transfer?.enabled && (
         <div className="pb-sm">
           <StructureTransferBar
@@ -119,7 +126,8 @@ export function HeaderButtonBoard({
             selectedCount={selectedIds.length}
             clipboard={transfer.clipboard}
             targets={groups.map((g) => ({ id: g.id, label: g.name }))}
-            defaultTargetId={selectedGroupId ?? undefined}
+            targetId={pasteTargetId}
+            onTargetChange={setPasteTarget}
             busy={transfer.busy}
             message={transfer.message}
             onCopy={() => transfer.copyButtons(selectedIds)}
@@ -139,9 +147,12 @@ export function HeaderButtonBoard({
             style={moving.style}
             data-dragging={moving['data-dragging']}
             aria-labelledby={headingId}
+            {...(canTransfer ? categoryProps(row.group.id) : null)}
+            data-paste-target={hasCopied && pasteTargetId === row.group.id ? '' : undefined}
             className={cn(
               'flex flex-col gap-sm border-t border-line-soft py-sm first:border-t-0 first:pt-0 last:pb-0',
               categories.draggingId === row.group.id && 'rounded-md border-t-0 bg-surface shadow-elevation-2',
+              hasCopied && pasteTargetId === row.group.id && pasteTargetClass,
             )}
           >
             <CategoryHeading
@@ -179,14 +190,9 @@ export function HeaderButtonBoard({
                   <span
                     key={id}
                     ref={props.ref}
-                    onPointerDown={(event) => {
-                      props.onPointerDown(event)
-                      startPress(id, event)
-                    }}
-                    onPointerMove={movePress}
-                    onPointerUp={cancelPress}
-                    onPointerCancel={cancelPress}
-                    onContextMenu={openOnContextMenu(id)}
+                    onPointerDown={props.onPointerDown}
+                    onClickCapture={props.onClickCapture}
+                    onContextMenu={transfer?.enabled ? (event) => openMenuFromEvent(event, () => setMenuId(id)) : undefined}
                     style={props.style}
                     data-dragging={props['data-dragging']}
                     data-header-button-id={id}
@@ -221,50 +227,21 @@ export function HeaderButtonBoard({
                       <EditModeControls button={button} onEdit={() => onEdit(button)} onDelete={() => onDelete(button)} />
                     </span>
                     {transfer?.enabled && (
-                      <Popover.Root open={menuId === id} onOpenChange={(open) => setMenuId(open ? id : null)}>
-                        <Popover.Anchor className="absolute inset-0" />
-                        <Popover.Portal>
-                          <Popover.Content
-                            align="start"
-                            sideOffset={6}
-                            onOpenAutoFocus={(event) => event.preventDefault()}
-                            {...{ [REORDER_ITEM_ATTR]: '' }}
-                            className="z-[60] flex w-[230px] flex-col rounded-md border border-line bg-surface p-xs shadow-elevation-2"
-                          >
-                            <MenuItem
-                              icon={<Copy aria-hidden="true" className="size-[14px]" />}
-                              onSelect={() => {
-                                setMenuId(null)
-                                copyFrom(id)
-                              }}
-                            >
-                              {selectedIds.includes(id) && selectedIds.length > 1 ? `Copy ${selectedIds.length} buttons` : 'Copy'}
-                            </MenuItem>
-                            {transfer.clipboard?.kind === 'header-buttons' && (
-                              <>
-                                <MenuItem
-                                  icon={<ClipboardPaste aria-hidden="true" className="size-[14px]" />}
-                                  onSelect={() => {
-                                    setMenuId(null)
-                                    void transfer.pasteButtons(groupOf(id), tileCard, false)
-                                  }}
-                                >
-                                  Paste here (forms only)
-                                </MenuItem>
-                                <MenuItem
-                                  icon={<ClipboardPaste aria-hidden="true" className="size-[14px]" />}
-                                  onSelect={() => {
-                                    setMenuId(null)
-                                    void transfer.pasteButtons(groupOf(id), tileCard, true)
-                                  }}
-                                >
-                                  Paste here with log data
-                                </MenuItem>
-                              </>
-                            )}
-                          </Popover.Content>
-                        </Popover.Portal>
-                      </Popover.Root>
+                      <ActionMenu open={menuId === id} onOpenChange={(open) => setMenuId(open ? id : null)} label={`${button.label} actions`}>
+                        <StructureMenuItems
+                          kind="header-buttons"
+                          count={withSelection(id).length}
+                          clipboard={transfer.clipboard}
+                          onCopy={() => {
+                            setMenuId(null)
+                            transfer.copyButtons(withSelection(id))
+                          }}
+                          onPaste={(withLog) => {
+                            setMenuId(null)
+                            void transfer.pasteButtons(row.group.id, tileCard, withLog)
+                          }}
+                        />
+                      </ActionMenu>
                     )}
                   </span>
                 )
@@ -283,35 +260,22 @@ export function HeaderButtonBoard({
           <AddCategoryControl groups={groups} onAdd={onAddGroup} />
         </div>
       )}
-      {ghost && typeof document !== 'undefined' && createPortal(<DragStack ghost={ghost} label={byId.get(ghost.primaryId)?.label ?? ''} />, document.body)}
-    </div>
-  )
-}
-
-/**
- * What follows the pointer while several buttons travel together: the pressed
- * button's own label on top, two layers fanned out behind it, and a count.
- * Purely visual — the buttons' real slots (shown faded) are where they'll land.
- */
-function DragStack({ ghost, label }: { ghost: DragGhost; label: string }) {
-  return (
-    <div
-      aria-hidden="true"
-      className="pointer-events-none fixed left-0 top-0 z-[60]"
-      style={{ transform: `translate3d(${ghost.x - ghost.grabX}px, ${ghost.y - ghost.grabY}px, 0)` }}
-    >
-      <div className="relative">
-        {ghost.ids.length > 2 && (
-          <span className="absolute inset-0 translate-x-[12px] translate-y-[12px] animate-stack-fan rounded-full border border-inv-bg bg-inv-bg/60" />
+      <DragStack ghost={ghost} label={ghost ? (byId.get(ghost.primaryId)?.label ?? '') : ''} />
+      <PromptWindow open={pendingDrop !== null} onCancel={() => setPendingDrop(null)}>
+        {pendingDrop && (
+          <MoveOrCopy
+            title={`${pendingDrop.ids.length === 1 ? `“${byId.get(pendingDrop.ids[0]!)?.label ?? ''}”` : `${pendingDrop.ids.length} buttons`} to ${groups.find((g) => g.id === pendingDrop.groupId)?.name ?? 'that category'}`}
+            busy={transfer?.busy ?? false}
+            offerLog
+            onCancel={() => setPendingDrop(null)}
+            onAnswer={(mode, withLog) => {
+              setPendingDrop(null)
+              if (mode === 'move') arrangeAndShow(pendingDrop.layout, pendingDrop.ids)
+              else void transfer?.copyButtonsTo(pendingDrop.ids, pendingDrop.groupId, tileCard, withLog)
+            }}
+          />
         )}
-        <span className="absolute inset-0 translate-x-[6px] translate-y-[6px] animate-stack-fan rounded-full border border-inv-bg bg-inv-bg/80" />
-        <span className="relative flex animate-stack-pop items-center whitespace-nowrap rounded-full border border-inv-bg bg-inv-bg px-md py-[7px] text-body font-semibold text-inv-ink shadow-elevation-2">
-          {label}
-          <span className="absolute -right-[8px] -top-[8px] flex size-[22px] items-center justify-center rounded-full border-2 border-bg bg-surface text-nano font-bold text-ink shadow-elevation-1">
-            {ghost.ids.length}
-          </span>
-        </span>
-      </div>
+      </PromptWindow>
     </div>
   )
 }

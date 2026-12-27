@@ -34,7 +34,7 @@ export const APP_SECTIONS: Record<AppSectionId, AppSection> = {
   tileActivities: {
     id: 'tileActivities',
     name: 'Tile/Activities',
-    description: 'Your tiles and the activities inside them. Tap a tile to select it, then drag to reorder. Use the pencil to rename it or change its icon, and the bin to delete it.',
+    description: 'Your tiles and the activities inside them. Drag a tile to reorder it, or drop one that opens a form onto another tile to put it inside. Hold or right-click for copy, move and paste. Use the pencil to rename it or change its icon, and the bin to delete it.',
   },
   stateTiles: {
     id: 'stateTiles',

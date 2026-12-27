@@ -9,6 +9,7 @@ import {
 } from '@/domain/structureClipboard'
 import { getFrame } from '@/lib/frame'
 import { readStructureClipboard, subscribeStructureClipboard, writeStructureClipboard } from '@/lib/structureClipboardStore'
+import { writeActivityClipboard } from '@/lib/clipboardStore'
 import { supabaseConfigured } from '@/lib/supabaseClient'
 
 export interface UseStructureTransferResult {
@@ -24,6 +25,9 @@ export interface UseStructureTransferResult {
   /** `groupId` is the category it lands in; `tileCard` makes it one of that state tile's buttons. */
   pasteButtons: (groupId: string | null, tileCard: number | null, withLog: boolean) => Promise<void>
   pasteTiles: (groupId: string | null, withLog: boolean) => Promise<void>
+  /** Copies straight into a category, leaving the copy buffer alone — what dropping with "Copy" does. */
+  copyButtonsTo: (ids: readonly string[], groupId: string, tileCard: number | null, withLog: boolean) => Promise<void>
+  copyTilesTo: (cards: readonly number[], groupId: string, withLog: boolean) => Promise<void>
 }
 
 /**
@@ -40,15 +44,19 @@ export function useStructureTransfer(reload: () => void | Promise<void>): UseStr
   const copyButtons = useCallback((ids: readonly string[]): void => {
     const next = makeHeaderButtonClipboard(getFrame(), ids)
     if (!next || next.kind !== 'header-buttons') return
+    // One copy at a time: the latest one is what a paste means, wherever it was made.
+    writeActivityClipboard(null)
     writeStructureClipboard(next)
-    setMessage(`Copied ${describeStructureCount('header-buttons', next.ids.length)}. Choose a category and paste.`)
+    setMessage(`Copied ${describeStructureCount('header-buttons', next.ids.length)}. Click a category and paste.`)
   }, [])
 
   const copyTiles = useCallback((cards: readonly number[]): void => {
     const next = makeStateTileClipboard(getFrame(), cards)
     if (!next || next.kind !== 'state-tiles') return
+    // One copy at a time: the latest one is what a paste means, wherever it was made.
+    writeActivityClipboard(null)
     writeStructureClipboard(next)
-    setMessage(`Copied ${describeStructureCount('state-tiles', next.cards.length)}. Choose a category and paste.`)
+    setMessage(`Copied ${describeStructureCount('state-tiles', next.cards.length)}. Click a category and paste.`)
   }, [])
 
   const run = useCallback(
@@ -79,22 +87,30 @@ export function useStructureTransfer(reload: () => void | Promise<void>): UseStr
     [reload],
   )
 
+  const copyButtonsTo = useCallback(
+    (ids: readonly string[], groupId: string | null, tileCard: number | null, withLog: boolean): Promise<void> =>
+      run('header-buttons', ids.length, (i) => apiCopyHeaderButton(ids[i]!, groupId, tileCard, withLog)),
+    [run],
+  )
+
+  const copyTilesFrom = useCallback(
+    (frame: number, cards: readonly number[], groupId: string | null, withLog: boolean): Promise<void> =>
+      run('state-tiles', cards.length, (i) => apiCopyStateTile(cards[i]!, frame, groupId, withLog)),
+    [run],
+  )
+
   const pasteButtons = useCallback(
     async (groupId: string | null, tileCard: number | null, withLog: boolean): Promise<void> => {
-      if (!clipboard || clipboard.kind !== 'header-buttons') return
-      const ids = clipboard.ids
-      await run('header-buttons', ids.length, (i) => apiCopyHeaderButton(ids[i]!, groupId, tileCard, withLog))
+      if (clipboard?.kind === 'header-buttons') await copyButtonsTo(clipboard.ids, groupId, tileCard, withLog)
     },
-    [clipboard, run],
+    [clipboard, copyButtonsTo],
   )
 
   const pasteTiles = useCallback(
     async (groupId: string | null, withLog: boolean): Promise<void> => {
-      if (!clipboard || clipboard.kind !== 'state-tiles') return
-      const { cards, frame } = clipboard
-      await run('state-tiles', cards.length, (i) => apiCopyStateTile(cards[i]!, frame, groupId, withLog))
+      if (clipboard?.kind === 'state-tiles') await copyTilesFrom(clipboard.frame, clipboard.cards, groupId, withLog)
     },
-    [clipboard, run],
+    [clipboard, copyTilesFrom],
   )
 
   return {
@@ -107,5 +123,7 @@ export function useStructureTransfer(reload: () => void | Promise<void>): UseStr
     copyTiles,
     pasteButtons,
     pasteTiles,
+    copyButtonsTo,
+    copyTilesTo: useCallback((cards, groupId, withLog) => copyTilesFrom(getFrame(), cards, groupId, withLog), [copyTilesFrom]),
   }
 }

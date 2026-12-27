@@ -105,12 +105,14 @@ Each of these needs a thin adapter before a native build. Nothing needs changing
 
 ### MR-9 · P2 · Tap parity for drag interactions
 
-`components/Timeline.tsx`, `components/editor/TileRow.tsx` and `components/editor/DurationDragBlock.tsx` use HTML5 drag-and-drop, which doesn't exist on native and is weak on touch browsers. Tap paths exist today: select-a-slot-then-pick-an-activity, and the duration stepper (`DurationStepperFallback.tsx`, behind an off-by-default flag).
+`components/Timeline.tsx` and `components/editor/DurationDragBlock.tsx` use HTML5 drag-and-drop, which doesn't exist on native and is weak on touch browsers. Tap paths exist today: select-a-slot-then-pick-an-activity, and the duration stepper (`DurationStepperFallback.tsx`, behind an off-by-default flag).
 
 **To do:**
 
-1. Confirm every drag in these three files has a tap equivalent that works on a phone browser, including dragging a tile from `TileRow.tsx` onto the timeline.
+1. Confirm every drag in these two files has a tap equivalent that works on a phone browser.
 2. Keep those paths covered by tests so they can't be removed silently.
+
+**Done:** `TileRow.tsx` (activities and main tiles) now uses the shared pointer engine (`components/ui/usePointerReorder.ts`), which works the same with a mouse and a finger. Every drop also exists as a menu action, and `e2e/` covers both. Nothing sets drag data for `Timeline.tsx` any more, so its HTML5 drop handlers can be removed.
 
 A native app would rebuild these gestures (Reanimated + Gesture Handler) on top of the same `domain/scheduling.ts` functions.
 

@@ -1,4 +1,10 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Pencil, Trash2 } from 'lucide-react'
+import { InsertMarker } from '@/components/editor/ActivityTransferUI'
+import { boxesOf } from '@/components/editor/useMainRow'
+import { ActionMenu, openMenuFromEvent } from '@/components/ui/ActionMenu'
+import { DragStack } from '@/components/ui/DragStack'
+import { insertIndexAt, isOverBoxes, orderAfterInsert, type Point, type RowDrop } from '@/domain/dropTargets'
 import { colorTintStyle } from '@/components/ui/colorStyles'
 import { REORDER_ITEM_ATTR, useSelectableReorder } from '@/components/ui/useSelectableReorder'
 import { moveInOrder, type ActivityRow } from '@/domain/pickerHierarchy'
@@ -6,6 +12,12 @@ import { resolveIcon } from '@/lib/iconRegistry'
 import { cn } from '@/lib/utils'
 
 const LANE = 'activities'
+/** Marks a card; its value is the activity's id. */
+export const CARD_ATTR = 'data-activity-id'
+/** How far outside the cards a drag still reorders them. */
+const LIST_MARGIN = 24
+
+type CardDrop = { place: 'list' | 'row'; drop: RowDrop }
 
 const badge =
   'absolute top-xs z-10 flex size-[24px] items-center justify-center rounded-full border border-line bg-surface text-ink-dim transition-colors hover:bg-inv-bg hover:text-inv-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink'
@@ -14,7 +26,8 @@ const badge =
  * A tile's activities as square cards, laid out like the tile row. Tap a card
  * to select it, then drag to reorder (the same select-and-drag the tiles and
  * header buttons use). From the keyboard, select a card, then the arrow keys
- * move it. The pencil opens that activity's editor; the bin hides it.
+ * move it. A card dragged out of the grid can be dropped on the main row (`rowDrop`);
+ * holding one, or right-clicking it, opens its menu (`menuFor`). The pencil opens that activity's editor; the bin hides it.
  */
 export function ActivityCardGrid({
   rows,
@@ -23,6 +36,9 @@ export function ActivityCardGrid({
   onOpen,
   onReorder,
   onHide,
+  onSelectionChange,
+  rowDrop,
+  menuFor,
 }: {
   rows: ActivityRow[]
   emptyText: string
@@ -30,17 +46,56 @@ export function ActivityCardGrid({
   onOpen: (id: string) => void
   onReorder: (orderedIds: string[]) => void
   onHide: (id: string) => void
+  onSelectionChange?: (ids: string[]) => void
+  /** The main row behind the window: what a point there means, and letting go of the cards. */
+  rowDrop?: { over: (point: Point) => RowDrop | null; release: (ids: string[], drop: RowDrop | null) => void }
+  /** The menu for these cards. */
+  menuFor?: (ids: string[], close: () => void) => ReactNode
 }) {
   const byId = new Map(rows.map((r) => [r.id, r]))
-  const { lanes, draggingId, draggingIds, itemProps, laneRef, isSelected, wobbles, toggleSelected, selectedIds } = useSelectableReorder({
+  const gridRef = useRef<HTMLDivElement>(null)
+  /** Left the grid during this drag: from then on it is about the main row. */
+  const left = useRef(false)
+  const [listDrop, setListDrop] = useState<RowDrop | null>(null)
+  const [menuId, setMenuId] = useState<string | null>(null)
+  const { draggingIds, ghost, itemProps, isSelected, wobbles, toggleSelected, selectedIds } = useSelectableReorder<CardDrop>({
     lanes: [{ groupId: LANE, buttonIds: rows.map((r) => r.id) }],
     enabled: true,
-    onCommit: (layout) => onReorder(layout[0]!.buttonIds),
+    onCommit: () => {},
+    onHold: menuFor ? setMenuId : undefined,
+    resolveDrop: (_ids, point) => {
+      const boxes = boxesOf(gridRef.current, CARD_ATTR)
+      if (!rowDrop || (!left.current && isOverBoxes(point, boxes, LIST_MARGIN))) {
+        const drop: RowDrop = { kind: 'insert', index: insertIndexAt(point, boxes) }
+        setListDrop(drop)
+        return { place: 'list', drop }
+      }
+      left.current = true
+      setListDrop(null)
+      const drop = rowDrop.over(point)
+      return drop && { place: 'row', drop }
+    },
+    onDropAt: (ids, dropped) => {
+      const wasOut = left.current
+      left.current = false
+      setListDrop(null)
+      if (wasOut) rowDrop?.release(ids, dropped?.drop ?? null)
+      else if (dropped?.drop.kind === 'insert') {
+        const order = rows.map((r) => r.id)
+        const next = orderAfterInsert(order, ids, dropped.drop.index)
+        if (next.join() !== order.join()) onReorder(next)
+      }
+    },
   })
+
+  useEffect(() => {
+    onSelectionChange?.(selectedIds)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- report the selection, not a new callback
+  }, [selectedIds])
 
   if (rows.length === 0) return <p className="text-caption text-ink-dim">{emptyText}</p>
 
-  const ordered = (lanes[0]?.buttonIds ?? []).flatMap((id) => byId.get(id) ?? [])
+  const ordered = rows
   const orderedIds = ordered.map((r) => r.id)
   const move = (id: string, delta: -1 | 1) => {
     const next = moveInOrder(orderedIds, id, delta)
@@ -49,13 +104,13 @@ export function ActivityCardGrid({
 
   return (
     <div className="flex flex-col gap-sm">
-      <div ref={laneRef(LANE)} className="grid grid-cols-[repeat(auto-fill,minmax(88px,1fr))] gap-sm">
+      <DragStack ghost={ghost} label={ghost ? (byId.get(ghost.primaryId)?.name ?? '') : ''} />
+      <div ref={gridRef} className="grid grid-cols-[repeat(auto-fill,minmax(88px,1fr))] gap-sm">
         {ordered.map((row, index) => {
           const Icon = resolveIcon(row.iconKey)
           const drag = itemProps(row.id)
           const selected = isSelected(row.id)
-          const dragging = draggingId === row.id
-          const inGroupDrag = draggingIds.length > 1 && draggingIds.includes(row.id)
+          const dragging = draggingIds.includes(row.id)
           return (
             <div
               key={row.id}
@@ -63,10 +118,18 @@ export function ActivityCardGrid({
               onPointerDown={drag.onPointerDown}
               style={drag.style}
               data-dragging={drag['data-dragging']}
-              {...{ [REORDER_ITEM_ATTR]: '' }}
+              onClickCapture={drag.onClickCapture}
+              onContextMenu={menuFor && ((event) => openMenuFromEvent(event, () => setMenuId(row.id)))}
+              {...{ [REORDER_ITEM_ATTR]: '', [CARD_ATTR]: row.id }}
               aria-roledescription="draggable activity"
-              className={cn('relative min-w-0 select-none rounded-lg', (selected || dragging) && 'shadow-elevation-2', inGroupDrag && 'opacity-40')}
+              className={cn('relative min-w-0 select-none rounded-lg', selected && 'shadow-elevation-2', dragging && 'opacity-40')}
             >
+              <InsertMarker drop={listDrop} index={index} count={ordered.length} />
+              {menuFor && (
+                <ActionMenu open={menuId === row.id} onOpenChange={(open) => setMenuId(open ? row.id : null)} label={`${row.name} actions`}>
+                  {menuFor(selected ? selectedIds : [row.id], () => setMenuId(null))}
+                </ActionMenu>
+              )}
               <div
                 className={cn('rounded-lg', wobbles(row.id) && 'animate-jiggle')}
                 style={{ animationDelay: `${-(index % 4) * 0.07 - (index % 3) * 0.05}s` }}
