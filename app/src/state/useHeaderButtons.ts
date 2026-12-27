@@ -88,7 +88,7 @@ export interface UseHeaderButtonsResult {
   /** One full reorder (the whole visible list's new order), not a per-row move — see `reorder_header_buttons`'s own doc comment. */
   reorder: (orderedIds: string[]) => void
   /** One drag or move: which category each visible button now lives in, and their order. */
-  arrange: (layout: HeaderButtonLayout) => void
+  arrange: (layout: HeaderButtonLayout) => Promise<boolean>
   /** `tileCard` makes it one of that State Tile's categories; omitted, it is one of the header's. */
   addGroup: (name: string, tileCard?: number | null) => HeaderButtonGroup
   renameGroup: (id: string, name: string) => void
@@ -371,13 +371,13 @@ export function useHeaderButtons(): UseHeaderButtonsResult {
     })
   }, [])
 
-  const arrange = useCallback((layout: HeaderButtonLayout): void => {
+  const arrange = useCallback(async (layout: HeaderButtonLayout): Promise<boolean> => {
     const apply = () => setAll((prev) => applyLayout(prev, layout))
     if (!supabaseConfigured) {
       apply()
-      return
+      return true
     }
-    void serverWrite({
+    const saved = await serverWrite({
       failure: 'Couldn’t move the header buttons.',
       label: 'Rearrange header buttons',
       key: 'headerButton:order',
@@ -385,6 +385,7 @@ export function useHeaderButtons(): UseHeaderButtonsResult {
       rollback: restorePlaces(allRef.current),
       run: async () => fromBoolean(await apiArrangeHeaderButtons(serverLayoutOf(layout))),
     })
+    return saved.ok
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 

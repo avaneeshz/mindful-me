@@ -568,6 +568,23 @@ export function setLiveActivityCatalog(
   liveCategoryOrder = order
   liveCards = cards
   liveCardsByName = new Map(cards.map((card) => [card.name, card]))
+  catalogChanged()
+}
+
+let catalogVersion = 0
+const catalogListeners = new Set<() => void>()
+function catalogChanged(): void {
+  catalogVersion += 1
+  catalogListeners.forEach((listener) => listener())
+}
+
+/** For `useSyncExternalStore`: the catalog is a plain registry, so a screen that lists it must be told when it changes. */
+export function subscribeActivityCatalog(listener: () => void): () => void {
+  catalogListeners.add(listener)
+  return () => catalogListeners.delete(listener)
+}
+export function activityCatalogVersion(): number {
+  return catalogVersion
 }
 
 /** Test-only (mirrors `api/catalog.ts`'s own `resetCatalogCache`) — drops any live catalog so the next lookup falls back to the static one. */
@@ -576,6 +593,7 @@ export function resetLiveActivityCatalog(): void {
   liveCategoryOrder = null
   liveCards = null
   liveCardsByName = null
+  catalogChanged()
 }
 
 /** The tiles to actually render — a signed-in user's own live set once loaded, else the static 9-tile default. */

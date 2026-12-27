@@ -1,17 +1,13 @@
-import { useEffect, useId, type ReactNode } from 'react'
-import * as Popover from '@radix-ui/react-popover'
-import { ClipboardPaste, Copy } from 'lucide-react'
-import { MenuItem } from '@/components/ui/MenuItem'
-import { useLongPressMenu } from '@/components/ui/useLongPressMenu'
-import { createPortal } from 'react-dom'
+import { useId, useRef, type ReactNode } from 'react'
+import { useCategoryTransfer } from '@/components/useCategoryTransfer'
 import { AddCategoryControl, AddHeaderButtonChip, CategoryHeading, EditModeControls } from '@/components/HeaderButtonEditor'
 import { layoutFromRows, type HeaderButtonConfig, type HeaderButtonGroup, type HeaderButtonLayout } from '@/domain/headerButtons'
-import type { DragGhost } from '@/components/ui/usePointerReorder'
-import { REORDER_ITEM_ATTR, useSelectableReorder } from '@/components/ui/useSelectableReorder'
+import { REORDER_ITEM_ATTR } from '@/components/ui/useSelectableReorder'
 import { useListReorder } from '@/components/ui/useListReorder'
-import { StructureTransferBar } from '@/components/StructureTransferBar'
 import type { UseStructureTransferResult } from '@/state/useStructureTransfer'
 import { cn } from '@/lib/utils'
+
+const BUTTON_ATTR = 'data-header-button-id'
 
 /**
  * The categories and their buttons. Outside Edit mode it just renders them.
@@ -20,6 +16,8 @@ import { cn } from '@/lib/utils'
  * new spot, in its own category or any other. The same moves are available by
  * tapping: a button's Edit form has a Category picker. A whole category is
  * moved by dragging the grip on its heading (or the arrow keys on that grip).
+ *
+ * Copying, pasting and moving work the way they do for State Tiles (`useCategoryTransfer`).
  */
 export function HeaderButtonBoard({
   rows,
@@ -35,12 +33,12 @@ export function HeaderButtonBoard({
   onReorderGroups,
   renderButton,
   transfer,
-  tileCard = null,
 }: {
   rows: { group: HeaderButtonGroup; buttons: HeaderButtonConfig[] }[]
   groups: HeaderButtonGroup[]
   editMode: boolean
-  onArrange: (layout: HeaderButtonLayout) => void
+  /** Resolves with whether the new arrangement was kept. */
+  onArrange: (layout: HeaderButtonLayout) => Promise<boolean>
   onEdit: (button: HeaderButtonConfig) => void
   onDelete: (button: HeaderButtonConfig) => void
   onAddButton: (group: HeaderButtonGroup) => void
@@ -50,10 +48,7 @@ export function HeaderButtonBoard({
   /** Every category's id, in the new order, after a category was dragged. */
   onReorderGroups: (orderedIds: string[]) => void
   renderButton: (button: HeaderButtonConfig) => ReactNode
-  /** Copy / paste of the selected buttons (Edit mode). Omitted: no copy and paste. */
-  transfer?: UseStructureTransferResult
-  /** The State Tile these buttons belong to; null for the header's own. */
-  tileCard?: number | null
+  transfer: UseStructureTransferResult
 }) {
   const idBase = useId()
   const categories = useListReorder({ ids: rows.map((row) => row.group.id), enabled: editMode, onReorder: onReorderGroups })
@@ -65,70 +60,24 @@ export function HeaderButtonBoard({
   // stays through the drag and after the drop, so it can be found again among
   // dozens, and clears when you press anywhere outside the buttons, press
   // Escape, or leave Edit mode. (All of that lives in `useSelectableReorder`.)
-  const { lanes, selectedIds, draggingId, draggingIds, ghost, itemProps, laneRef, isSelected, wobbles } = useSelectableReorder({
-    lanes: layoutFromRows(rows),
-    enabled: editMode,
-    onCommit: (layout, selectedIds) => {
-      onArrange(layout)
-      // The drop may have moved it out of view; bring it back into view.
-      const id = selectedIds[0]
-      if (id) {
-        requestAnimationFrame(() => {
-          document.querySelector(`[data-header-button-id="${id}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-        })
-      }
-    },
+  const boardRef = useRef<HTMLDivElement>(null)
+  const board = useCategoryTransfer({
+    noun: 'button',
+    rootRef: boardRef,
+    itemAttr: BUTTON_ATTR,
+    editMode,
+    layout: layoutFromRows(rows),
+    categories: groups.map((g) => ({ id: g.id, label: g.name })),
+    nameOf: (id) => byId.get(id)?.label ?? 'that button',
+    onArrange,
+    transfer,
   })
-
-  // Ctrl/Cmd + C copies the selected buttons, Ctrl/Cmd + V pastes them into the selection's category
-  // (or the first one) — forms only. The bar below does the same by tapping, and offers the log data.
-  const selectedGroupId = rows.find((row) => row.buttons.some((b) => b.id === selectedIds[0]))?.group.id ?? null
-  const pasteTarget = selectedGroupId ?? groups[0]?.id ?? null
-
-  // Long press (or right-click) on a button opens its menu: Copy, and Paste into its category. It copies the
-  // whole selection when the pressed button is part of it, otherwise just that button.
-  const { menuId, setMenuId, startPress, movePress, cancelPress, openOnContextMenu } = useLongPressMenu<string>({
-    enabled: editMode && !!transfer?.enabled,
-  })
-  const copyFrom = (id: string) => transfer?.copyButtons(selectedIds.includes(id) ? selectedIds : [id])
-  const groupOf = (id: string) => rows.find((row) => row.buttons.some((b) => b.id === id))?.group.id ?? pasteTarget
-  useEffect(() => {
-    if (!editMode || !transfer?.enabled) return
-    const onKey = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey) || event.altKey) return
-      const el = event.target as HTMLElement | null
-      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return
-      if (event.key === 'c' && selectedIds.length > 0) {
-        event.preventDefault()
-        transfer.copyButtons(selectedIds)
-      } else if (event.key === 'v' && transfer.clipboard?.kind === 'header-buttons' && !transfer.busy) {
-        event.preventDefault()
-        void transfer.pasteButtons(pasteTarget, tileCard, false)
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [editMode, transfer, selectedIds, pasteTarget, tileCard])
+  const { draggingIds, itemProps, isSelected, wobbles } = board
 
   return (
-    <div className="flex flex-col">
-      {editMode && transfer?.enabled && (
-        <div className="pb-sm">
-          <StructureTransferBar
-            kind="header-buttons"
-            selectedCount={selectedIds.length}
-            clipboard={transfer.clipboard}
-            targets={groups.map((g) => ({ id: g.id, label: g.name }))}
-            defaultTargetId={selectedGroupId ?? undefined}
-            busy={transfer.busy}
-            message={transfer.message}
-            onCopy={() => transfer.copyButtons(selectedIds)}
-            onPaste={(targetId, withLog) => void transfer.pasteButtons(targetId, tileCard, withLog)}
-          />
-        </div>
-      )}
+    <div ref={boardRef} className="flex flex-col">
       {categories.order.flatMap((groupId) => rowById.get(groupId) ?? []).map((row, index) => {
-        const ids = lanes.find((lane) => lane.groupId === row.group.id)?.buttonIds ?? []
+        const ids = row.buttons.map((b) => b.id)
         if (ids.length === 0 && !editMode) return null
         const headingId = `${idBase}-${row.group.id}`
         const moving = categories.rowProps(row.group.id)
@@ -139,9 +88,11 @@ export function HeaderButtonBoard({
             style={moving.style}
             data-dragging={moving['data-dragging']}
             aria-labelledby={headingId}
+            {...board.sectionProps(row.group.id)}
             className={cn(
               'flex flex-col gap-sm border-t border-line-soft py-sm first:border-t-0 first:pt-0 last:pb-0',
               categories.draggingId === row.group.id && 'rounded-md border-t-0 bg-surface shadow-elevation-2',
+              board.sectionClass(row.group.id),
             )}
           >
             <CategoryHeading
@@ -156,12 +107,11 @@ export function HeaderButtonBoard({
               onDelete={() => onDeleteGroup(row.group.id)}
             />
             <div
-              ref={laneRef(row.group.id)}
               role="group"
               aria-labelledby={headingId}
               className={cn('flex flex-wrap items-center gap-sm', editMode && 'min-h-[40px]')}
             >
-              {ids.map((id) => {
+              {ids.map((id, position) => {
                 const button = byId.get(id)
                 if (!button) return null
                 if (!editMode) {
@@ -173,34 +123,27 @@ export function HeaderButtonBoard({
                 }
                 const props = itemProps(id)
                 const selected = isSelected(id)
-                // While several travel together their own slots are placeholders showing where they'll land.
-                const inGroupDrag = draggingIds.length > 1 && draggingIds.includes(id)
+                const dragging = draggingIds.includes(id)
                 return (
                   <span
                     key={id}
                     ref={props.ref}
-                    onPointerDown={(event) => {
-                      props.onPointerDown(event)
-                      startPress(id, event)
-                    }}
-                    onPointerMove={movePress}
-                    onPointerUp={cancelPress}
-                    onPointerCancel={cancelPress}
-                    onContextMenu={openOnContextMenu(id)}
+                    onPointerDown={props.onPointerDown}
+                    onClickCapture={props.onClickCapture}
+                    onContextMenu={board.onContextMenu(id)}
                     style={props.style}
                     data-dragging={props['data-dragging']}
-                    data-header-button-id={id}
-                    {...{ [REORDER_ITEM_ATTR]: '' }}
+                    {...{ [BUTTON_ATTR]: id, [REORDER_ITEM_ATTR]: '' }}
                     data-selected={selected ? '' : undefined}
                     aria-roledescription="draggable button"
                     aria-current={selected ? 'true' : undefined}
                     className={cn(
                       'relative select-none rounded-full transition-opacity duration-200',
                       selected && 'shadow-elevation-2',
-                      inGroupDrag && 'opacity-40',
-                      draggingId === id && 'shadow-elevation-2',
+                      dragging && 'opacity-40',
                     )}
                   >
+                    {board.marker(row.group.id, position, ids.length)}
                     {/* The wobble sits on this inner span, not the draggable one, so it
                         never fights the drag's own transform. Only selected buttons wobble,
                         and they hold still while being dragged. */}
@@ -208,64 +151,18 @@ export function HeaderButtonBoard({
                       inert
                       className={cn(
                         'pointer-events-none block rounded-full transition-transform duration-200',
-                        inGroupDrag && 'scale-95',
                         wobbles(id) && 'animate-jiggle',
                         // A selected button is the theme's solid "invert" pair (the same fill as the Done pill).
                         selected && '[&_*]:!text-inv-ink [&_button]:!border-inv-bg [&_button]:!bg-inv-bg',
                       )}
-                      style={{ animationDelay: `${-(index % 4) * 0.07 - (ids.indexOf(id) % 3) * 0.05}s` }}
+                      style={{ animationDelay: `${-(index % 4) * 0.07 - (position % 3) * 0.05}s` }}
                     >
                       {renderButton(button)}
                     </span>
                     <span data-reorder-ignore="">
                       <EditModeControls button={button} onEdit={() => onEdit(button)} onDelete={() => onDelete(button)} />
                     </span>
-                    {transfer?.enabled && (
-                      <Popover.Root open={menuId === id} onOpenChange={(open) => setMenuId(open ? id : null)}>
-                        <Popover.Anchor className="absolute inset-0" />
-                        <Popover.Portal>
-                          <Popover.Content
-                            align="start"
-                            sideOffset={6}
-                            onOpenAutoFocus={(event) => event.preventDefault()}
-                            {...{ [REORDER_ITEM_ATTR]: '' }}
-                            className="z-[60] flex w-[230px] flex-col rounded-md border border-line bg-surface p-xs shadow-elevation-2"
-                          >
-                            <MenuItem
-                              icon={<Copy aria-hidden="true" className="size-[14px]" />}
-                              onSelect={() => {
-                                setMenuId(null)
-                                copyFrom(id)
-                              }}
-                            >
-                              {selectedIds.includes(id) && selectedIds.length > 1 ? `Copy ${selectedIds.length} buttons` : 'Copy'}
-                            </MenuItem>
-                            {transfer.clipboard?.kind === 'header-buttons' && (
-                              <>
-                                <MenuItem
-                                  icon={<ClipboardPaste aria-hidden="true" className="size-[14px]" />}
-                                  onSelect={() => {
-                                    setMenuId(null)
-                                    void transfer.pasteButtons(groupOf(id), tileCard, false)
-                                  }}
-                                >
-                                  Paste here (forms only)
-                                </MenuItem>
-                                <MenuItem
-                                  icon={<ClipboardPaste aria-hidden="true" className="size-[14px]" />}
-                                  onSelect={() => {
-                                    setMenuId(null)
-                                    void transfer.pasteButtons(groupOf(id), tileCard, true)
-                                  }}
-                                >
-                                  Paste here with log data
-                                </MenuItem>
-                              </>
-                            )}
-                          </Popover.Content>
-                        </Popover.Portal>
-                      </Popover.Root>
-                    )}
+                    {board.itemMenu(id, row.group.id)}
                   </span>
                 )
               })}
@@ -283,35 +180,7 @@ export function HeaderButtonBoard({
           <AddCategoryControl groups={groups} onAdd={onAddGroup} />
         </div>
       )}
-      {ghost && typeof document !== 'undefined' && createPortal(<DragStack ghost={ghost} label={byId.get(ghost.primaryId)?.label ?? ''} />, document.body)}
-    </div>
-  )
-}
-
-/**
- * What follows the pointer while several buttons travel together: the pressed
- * button's own label on top, two layers fanned out behind it, and a count.
- * Purely visual — the buttons' real slots (shown faded) are where they'll land.
- */
-function DragStack({ ghost, label }: { ghost: DragGhost; label: string }) {
-  return (
-    <div
-      aria-hidden="true"
-      className="pointer-events-none fixed left-0 top-0 z-[60]"
-      style={{ transform: `translate3d(${ghost.x - ghost.grabX}px, ${ghost.y - ghost.grabY}px, 0)` }}
-    >
-      <div className="relative">
-        {ghost.ids.length > 2 && (
-          <span className="absolute inset-0 translate-x-[12px] translate-y-[12px] animate-stack-fan rounded-full border border-inv-bg bg-inv-bg/60" />
-        )}
-        <span className="absolute inset-0 translate-x-[6px] translate-y-[6px] animate-stack-fan rounded-full border border-inv-bg bg-inv-bg/80" />
-        <span className="relative flex animate-stack-pop items-center whitespace-nowrap rounded-full border border-inv-bg bg-inv-bg px-md py-[7px] text-body font-semibold text-inv-ink shadow-elevation-2">
-          {label}
-          <span className="absolute -right-[8px] -top-[8px] flex size-[22px] items-center justify-center rounded-full border-2 border-bg bg-surface text-nano font-bold text-ink shadow-elevation-1">
-            {ghost.ids.length}
-          </span>
-        </span>
-      </div>
+      {board.overlays}
     </div>
   )
 }

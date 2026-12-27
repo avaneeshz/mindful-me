@@ -23,24 +23,3 @@ export function parseActivityClipboard(value: unknown): ActivityClipboard | null
   const ids = v.ids.filter((id): id is string => typeof id === 'string' && id.length > 0)
   return makeActivityClipboard(v.frame, ids)
 }
-
-/** "1 activity" / "3 activities". */
-export function describeActivityCount(count: number): string {
-  return `${count} ${count === 1 ? 'activity' : 'activities'}`
-}
-
-/**
- * What a copy or move of `count` activities into a tile reports back, e.g.
- * "Copied 2 activities to Work." Names the failure instead when none landed.
- */
-export function describeTransferResult(
-  verb: 'copied' | 'moved',
-  done: number,
-  total: number,
-  tileLabel: string,
-  error: string | null,
-): string {
-  if (done === 0) return error ?? `Nothing was ${verb}.`
-  const base = `${verb === 'copied' ? 'Copied' : 'Moved'} ${describeActivityCount(done)} to ${tileLabel}.`
-  return done < total && error ? `${base} ${error}` : base
-}

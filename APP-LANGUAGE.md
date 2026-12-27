@@ -7,10 +7,10 @@ The words product, engineering and users all use for the parts of mindful-me (Cl
 | Name (say this) | What it is | In code |
 |---|---|---|
 | **Header** | The top bar: app title, date, download, sync status, Edit, weather and account. | `components/HeaderBar.tsx` |
-| **Non-Negotiable Buttons** | The row of daily buttons under the header: notes, quick logs, day values and checklists. In Edit mode you can drag one within its group. | Header button row in `HeaderBar.tsx`; data `header_buttons`; `state/useHeaderButtons.ts` |
+| **Non-Negotiable Buttons** | The row of daily buttons under the header: notes, quick logs, day values and checklists. In Edit mode you can drag, copy and paste them, within a category or into another. | Header button row in `HeaderBar.tsx`; data `header_buttons`; `state/useHeaderButtons.ts` |
 | **Timeline** | Your day and night in 30-minute slots, in two rows: Day (6am–6pm) and Night (6pm–6am). | `components/Timeline.tsx` |
 | **Slot Details** | The panel under the Timeline for the selected slot: its time, how full it is and what's logged in it. Shows an activity's summary when you select one. | `components/editor/SlotEditor.tsx` |
-| **Tile/Activities** | Inside Slot Details: your tiles. Tap a tile to pick an activity to log. In Edit mode, tap a tile to select it (it wobbles) and drag to reorder; the pencil opens it to rename it, change its icon or colour, and manage its activities. | `components/editor/TileRow.tsx`, `EditableTileRow.tsx`; data `tiles`, `activities` |
+| **Tile/Activities** | Inside Slot Details: your tiles. Tap a tile to pick an activity to log. In Edit mode, tap a tile to select it (it wobbles), drag to move, right-click or hold to copy and paste; the pencil opens it to rename it, change its icon or colour, and manage its activities. | `components/editor/TileRow.tsx`, `EditableTileRow.tsx`; data `tiles`, `activities` |
 | **State Tiles** | The cards for how you felt (formerly "Reflection"). Select an activity on the Timeline, then tap a card to map it. | `components/ReflectionSection.tsx`; data `scheduled_activities.reflections` |
 
 ## Inside each section

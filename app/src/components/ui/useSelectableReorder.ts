@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import type { HeaderButtonLayout } from '@/domain/headerButtons'
 import { usePointerReorder, type PointerReorder } from '@/components/ui/usePointerReorder'
 
-/** Put this attribute on every reorderable item: a press on one is handled by that item, anything else clears the selection. */
+/** Put this attribute on every reorderable item: a press on one of ours is handled by that item, anything else clears the selection. */
 export const REORDER_ITEM_ATTR = 'data-reorder-item'
+/** Something that acts on the selection (a menu): a press on it keeps the selection. */
+export const KEEP_SELECTION_ATTR = 'data-keep-selection'
 
 export interface SelectableReorder extends PointerReorder {
   selectedIds: string[]
@@ -25,14 +27,24 @@ export interface SelectableReorder extends PointerReorder {
  * Dragging works with a finger as well as a mouse; moving an item to another
  * category can also be done by tapping, with the caller's category picker.
  */
-export function useSelectableReorder({
+export function useSelectableReorder<Drop = never>({
   lanes,
   enabled,
   onCommit,
+  resolveDrop,
+  onDropAt,
+  canCopy,
+  onHold,
 }: {
   lanes: HeaderButtonLayout
   enabled: boolean
   onCommit: (layout: HeaderButtonLayout, selectedIds: string[]) => void
+  /** See `usePointerReorder`: the caller decides what a spot means, and nothing rearranges while dragging. */
+  resolveDrop?: (ids: string[], point: { x: number; y: number }, copy: boolean) => Drop | null
+  onDropAt?: (ids: string[], drop: Drop | null, copy: boolean) => void
+  canCopy?: boolean
+  /** Held in place and let go: open the item's menu. */
+  onHold?: (id: string) => void
 }): SelectableReorder {
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const selectedIdsRef = useRef(selectedIds)
@@ -58,7 +70,12 @@ export function useSelectableReorder({
     onCommit: (layout) => onCommit(layout, selectedIdsRef.current),
     onTap: toggleSelected,
     onDragStart: (id) => setSelectedIds([id]),
+    resolveDrop,
+    onDropAt,
+    canCopy,
+    onHold,
   })
+  const { owns } = reorder
 
   useEffect(() => {
     if (!enabled) setSelectedIds([])
@@ -68,7 +85,11 @@ export function useSelectableReorder({
   useEffect(() => {
     if (!hasSelection) return
     function onPointerDown(event: PointerEvent) {
-      if ((event.target as Element | null)?.closest(`[${REORDER_ITEM_ATTR}]`)) return
+      const target = event.target as Element | null
+      if (target?.closest(`[${KEEP_SELECTION_ATTR}]`)) return
+      // One selection on the screen at a time: a press on another section's item clears this one.
+      const item = target?.closest(`[${REORDER_ITEM_ATTR}]`)
+      if (item && owns(item)) return
       setSelectedIds([])
     }
     function onKeyDown(event: KeyboardEvent) {
@@ -80,7 +101,7 @@ export function useSelectableReorder({
       document.removeEventListener('pointerdown', onPointerDown)
       document.removeEventListener('keydown', onKeyDown)
     }
-  }, [hasSelection])
+  }, [hasSelection, owns])
 
   return {
     ...reorder,

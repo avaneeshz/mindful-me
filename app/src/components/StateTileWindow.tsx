@@ -1,18 +1,18 @@
-import { useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { X } from 'lucide-react'
 import { EditModeToggle } from '@/components/HeaderButtonEditor'
 import { TileButtonsPanel } from '@/components/TileButtonsPanel'
 import { CardNotesPanel } from '@/components/editor/CardNotesPanel'
 import { useBoard } from '@/state/BoardContext'
+import { useEditMode } from '@/state/EditModeContext'
 import { cn } from '@/lib/utils'
 
 /**
  * The full-screen window every State Tile opens. It is the header's own
  * button system on a bigger canvas, for this one tile: three of the header's four
  * kinds of button (checklist, content entry, daily number — not quick activity), the same
- * named categories, the same Edit mode with drag-to-arrange (and the same moves
- * by tapping), add, edit and delete. The buttons are the tile's alone — they
+ * named categories, the same Edit mode (one switch, shared with the section) with
+ * drag-to-arrange (and the same moves by tapping), add, edit and delete. The buttons are the tile's alone — they
  * are stored like the header's (`header_buttons` rows) but carry the tile's
  * number, so they never appear in the header, and the header's never appear here.
  *
@@ -53,14 +53,15 @@ export function StateTileWindow({
 
 function StateTileWindowBody({ card, title, onClose }: { card: number; title: string; onClose: () => void }) {
   const { dispatch } = useBoard()
-  const [editMode, setEditMode] = useState(false)
+  // The same Edit switch as the State Tiles behind it (or the whole page's, while that one is on).
+  const { editMode: pageEdit, toggleEditMode, stateTilesEdit: editMode, toggleStateTilesEdit } = useEditMode()
 
   return (
     <>
       <header className="flex items-center justify-between gap-md border-b border-line bg-surface px-xl py-md mobile:px-lg">
         <Dialog.Title className="min-w-0 truncate font-display text-h1-sm font-semibold text-ink">{title}</Dialog.Title>
         <div className="flex shrink-0 items-center gap-sm">
-          <EditModeToggle active={editMode} onToggle={() => setEditMode((v) => !v)} />
+          <EditModeToggle active={editMode} onToggle={pageEdit ? toggleEditMode : toggleStateTilesEdit} />
           <Dialog.Close asChild>
             <button
               type="button"

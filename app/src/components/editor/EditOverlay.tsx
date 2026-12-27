@@ -24,6 +24,7 @@ export function EditOverlay({
   anchor,
   children,
   variant = 'popover',
+  away = false,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -37,6 +38,8 @@ export function EditOverlay({
    * content (a tile and its activities).
    */
   variant?: 'popover' | 'window'
+  /** `window` only: out of sight but still mounted, while something dragged out of it is dropped elsewhere. */
+  away?: boolean
 }) {
   const isMobile = useIsMobile()
 
@@ -45,10 +48,10 @@ export function EditOverlay({
       <>
         {anchor}
         <Dialog.Root open={open} onOpenChange={onOpenChange}>
-          <Dialog.Overlay className="fixed inset-0 z-40 bg-black/40" />
+          <Dialog.Overlay className={cn('fixed inset-0 z-40 bg-black/40 transition-opacity', away && 'pointer-events-none opacity-0')} />
           <Dialog.Content
             aria-describedby={undefined}
-            className={cn(headerPopupClass, 'flex flex-col gap-md focus:outline-none')}
+            className={cn(headerPopupClass, 'flex flex-col gap-md transition-opacity focus:outline-none', away && 'pointer-events-none opacity-0')}
           >
             <Dialog.Title className="sr-only">{label}</Dialog.Title>
             {children}
