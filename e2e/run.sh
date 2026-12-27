@@ -14,6 +14,8 @@ start g edit-menu.mjs touch
 start 6 header.mjs
 start 7 header.mjs touch
 start 9 rules.mjs
+start a subtypes.mjs
+start e subtypes.mjs touch
 status=0
 for pid in "${pids[@]}"; do wait "$pid" || status=1; done
 cat "$out"/*

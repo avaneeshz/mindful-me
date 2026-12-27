@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 
 /** The small window a "where to?" or "are you sure?" question about a move appears in, above whatever is open. */
@@ -26,6 +27,8 @@ export interface Destination {
   icon?: ReactNode
   /** One dim word after the name, e.g. "Form". */
   hint?: string
+  /** Choosing it looks inside instead of settling on it. */
+  opens?: boolean
 }
 
 /** The places to choose a destination from. Lives in a `PromptWindow`, which it names. */
@@ -33,12 +36,17 @@ export function DestinationChooser({
   title,
   destinations,
   note,
+  back,
+  here,
   onChoose,
   onCancel,
 }: {
   title: string
   destinations: readonly Destination[]
   note?: string
+  /** When looking inside a place: the way out of it, and settling on the place itself (no `onSelect`: it is there already). */
+  back?: { label: string; onSelect: () => void }
+  here?: { label: string; onSelect?: () => void }
   onChoose: (id: string) => void
   onCancel: () => void
 }) {
@@ -50,7 +58,19 @@ export function DestinationChooser({
           Cancel
         </Button>
       </div>
-      {destinations.length === 0 && <p className="text-caption text-ink-dim">There is nowhere else to put it.</p>}
+      {back && (
+        <Button type="button" variant="outline" size="inline" className="max-w-full gap-xs self-start px-sm py-xs text-caption" onClick={back.onSelect}>
+          <ChevronLeft aria-hidden="true" className="size-[14px] shrink-0" />
+          <span className="truncate">{back.label}</span>
+        </Button>
+      )}
+      {here && (
+        <Button type="button" disabled={!here.onSelect} onClick={here.onSelect}>
+          <span className="truncate">{here.label}</span>
+        </Button>
+      )}
+      {here && destinations.length > 0 && <p className="text-caption text-ink-dim">Or put it inside one of these:</p>}
+      {destinations.length === 0 && !here && <p className="text-caption text-ink-dim">There is nowhere else to put it.</p>}
       <ul className="flex flex-wrap gap-sm">
         {destinations.map((place) => (
           <li key={place.id}>
@@ -61,6 +81,7 @@ export function DestinationChooser({
             >
               {place.icon}
               <span className="max-w-[160px] truncate">{place.label}</span>
+              {place.opens && <ChevronRight aria-hidden="true" className="size-[14px] shrink-0 text-ink-dim" />}
               {place.hint && <span className="font-medium text-ink-dim">{place.hint}</span>}
             </button>
           </li>

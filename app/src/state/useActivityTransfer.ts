@@ -1,5 +1,5 @@
 import { useMemo, useState, useSyncExternalStore } from 'react'
-import { apiDeleteActivity, apiMoveActivity } from '@/api/activityHierarchy'
+import { apiDeleteActivity, apiMoveActivity, apiMoveSubtype } from '@/api/activityHierarchy'
 import {
   apiConvertActivityToTile,
   apiConvertTileToActivity,
@@ -13,7 +13,8 @@ import {
 import { generateId } from '@/domain/scheduling'
 import { makeActivityClipboard, type ActivityClipboard } from '@/domain/activityClipboard'
 import { orderAfterInsert, type TransferMode } from '@/domain/dropTargets'
-import { describeCopied, describeItems, describeTransfer, type TransferNoun, type TransferVerb } from '@/domain/transferWords'
+import { isInsideItself, isSamePlace, placeOf, rowsIn, type ActivityPlace, type ActivityRow } from '@/domain/pickerHierarchy'
+import { countOf, describeCopied, describeItems, describeTransfer, type TransferNoun, type TransferVerb } from '@/domain/transferWords'
 import { getFrame } from '@/lib/frame'
 import { readActivityClipboard, subscribeActivityClipboard, writeActivityClipboard } from '@/lib/clipboardStore'
 import { writeStructureClipboard } from '@/lib/structureClipboardStore'
@@ -34,16 +35,23 @@ export interface UseActivityTransferResult {
   enabled: boolean
   /** Visible tiles of this frame, in order. */
   tiles: readonly TileDto[]
+  /** Every activity and subtype of this frame. */
+  rows: readonly ActivityRow[]
   clipboard: ActivityClipboard | null
+  /** What a paste brings: "1 activity", "2 subtypes". Null when nothing is copied. */
+  pasting: string | null
+  /** The word for these: "subtype" when they all are. */
+  nounFor: (ids: readonly string[]) => TransferNoun
   busy: boolean
   /** The activity behind a form tile; null for a list tile. */
   mainTileItem: (tileId: string) => TransferItem | null
   copy: (items: readonly TransferItem[]) => void
-  /** Pastes into a tile's list. A form tile becomes a list holding both. */
-  paste: (tileId: string) => Promise<void>
+  /** Pastes into a tile's list (a form tile becomes a list holding both), or into an activity as subtypes. */
+  paste: (place: ActivityPlace) => Promise<void>
   /** Pastes as new form tiles on the main row; `index` is the gap they go into (default: the end). */
   pasteAsMainTiles: (index?: number) => Promise<void>
-  send: (items: readonly TransferItem[], targetTileId: string, mode: TransferMode) => Promise<void>
+  /** Copies go anywhere; a move takes an activity to a tile, and a subtype to an activity or out to a tile. */
+  send: (items: readonly TransferItem[], place: ActivityPlace, mode: TransferMode) => Promise<void>
   sendToMainRow: (items: readonly TransferItem[], mode: TransferMode, index?: number) => Promise<void>
   /** New orders after a drag: the full list of ids, and the names of what was moved. */
   reorderTiles: (orderedIds: string[], moved: readonly string[]) => Promise<void>
@@ -51,7 +59,9 @@ export interface UseActivityTransferResult {
 }
 
 const UNREACHABLE = 'That couldn’t be undone. Check your connection.'
-const LOGGED = 'The copy has been logged since, so it stays.'
+const LOGGED = 'It has been logged since, so it stays.'
+const INSIDE_ITSELF = 'An activity can’t go inside itself.'
+const NO_ROWS: readonly ActivityRow[] = []
 
 function convertProblem(result: ConvertResult): string | null {
   if (result.ok) return null
@@ -81,20 +91,26 @@ export function useActivityTransfer(): UseActivityTransferResult {
   const [busy, setBusy] = useState(false)
 
   const enabled = supabaseConfigured && picker !== null
-  const allRows = picker?.activities.activities
-  const rows = useMemo(() => (allRows ?? []).filter((r) => r.parentId === null).sort((a, b) => a.sortOrder - b.sortOrder), [allRows])
+  const rows = picker?.activities.activities ?? NO_ROWS
   const allTiles = picker?.tiles.tiles
   const tiles = useMemo(() => (allTiles ?? []).filter((t) => !t.hidden).sort((a, b) => a.sortOrder - b.sortOrder), [allTiles])
 
   const tileOf = (tileId: string) => tiles.find((t) => t.id === tileId)
   const labelOf = (tileId: string): string => tileOf(tileId)?.label ?? 'that tile'
-  const nameOf = (id: string) => rows.find((r) => r.id === id)?.name
+  const rowOf = (id: string) => rows.find((r) => r.id === id)
+  const nameOf = (id: string) => rowOf(id)?.name
+  const nameOfPlace = (place: ActivityPlace): string => ('tileId' in place ? labelOf(place.tileId) : (nameOf(place.parentId) ?? 'that activity'))
+  const placeOfId = (id: string): ActivityPlace | null => {
+    const row = rowOf(id)
+    return row ? placeOf(row) : null
+  }
+  const nounFor = (ids: readonly string[]): TransferNoun => (ids.length > 0 && ids.every((id) => rowOf(id)?.parentId) ? 'subtype' : 'activity')
   const tileOrder = tiles.map((t) => t.id)
-  const listOrder = (tileId: string) => rows.filter((r) => r.tileId === tileId).map((r) => r.id)
+  const orderIn = (place: ActivityPlace) => rowsIn(rows, place).map((r) => r.id)
 
   function mainTileItem(tileId: string): TransferItem | null {
     if (!tileOf(tileId)?.direct) return null
-    const row = rows.find((r) => r.tileId === tileId)
+    const row = rowsIn(rows, { tileId })[0]
     return row ? { id: row.id, name: row.name, mainTileId: tileId } : null
   }
 
@@ -110,7 +126,7 @@ export function useActivityTransfer(): UseActivityTransferResult {
     showNotice(
       describeCopied(
         items.map((item) => item.name),
-        'activity',
+        nounFor(next.ids),
       ),
     )
   }
@@ -149,46 +165,57 @@ export function useActivityTransfer(): UseActivityTransferResult {
   }
 
   /** Undo of "the form tile became a list". Added first, so it runs after everything has left the tile again. */
-  function restoreForm(undo: UndoStep[], tileId: string): void {
-    const tile = tileOf(tileId)
+  function restoreForm(undo: UndoStep[], place: ActivityPlace): void {
+    const tile = 'tileId' in place ? tileOf(place.tileId) : undefined
     if (!tile?.direct) return
-    undo.push(async () => ((await apiRestoreFormTile(tileId)) ? null : `${tile.label} still opens a list.`))
+    undo.push(async () => ((await apiRestoreFormTile(tile.id)) ? null : `${tile.label} still opens a list.`))
   }
 
-  async function copyInto(ids: readonly string[], targetTileId: string, verb: TransferVerb): Promise<void> {
+  async function copyInto(ids: readonly string[], place: ActivityPlace, verb: TransferVerb): Promise<void> {
     if (ids.length === 0) return
+    if (ids.some((id) => isInsideItself(rows, id, place))) {
+      showNotice(INSIDE_ITSELF)
+      return
+    }
     await run(async (undo) => {
-      const { created, error } = await picker!.activities.copyActivities(ids, targetTileId)
-      if (created.length > 0) restoreForm(undo, targetTileId)
+      const { created, error } = await picker!.activities.copyActivities(ids, place)
+      if (created.length > 0) restoreForm(undo, place)
       undo.push(...created.map((id) => removal(() => apiDeleteActivity(id))))
-      return { text: describeTransfer(verb, ids.map(nameOf), 'activity', labelOf(targetTileId), created.length, error) }
+      return { text: describeTransfer(verb, ids.map(nameOf), nounFor(ids), nameOfPlace(place), created.length, error) }
     })
   }
 
-  async function send(items: readonly TransferItem[], targetTileId: string, mode: TransferMode): Promise<void> {
+  async function send(items: readonly TransferItem[], place: ActivityPlace, mode: TransferMode): Promise<void> {
     if (items.length === 0) return
     if (mode === 'copy') {
       await copyInto(
         items.map((item) => item.id),
-        targetTileId,
+        place,
         'Copied',
       )
+      return
+    }
+    if (items.some((item) => isInsideItself(rows, item.id, place))) {
+      showNotice(INSIDE_ITSELF)
       return
     }
     await run(async (undo) => {
       let done = 0
       let error: string | null = null
       // Added first, so they run last: the form tile, then the orders things had.
-      restoreForm(undo, targetTileId)
+      restoreForm(undo, place)
       if (items.some((item) => item.mainTileId)) undo.push(step(async () => ({ ok: await picker!.tiles.reorder(tileOrder) })))
-      const sources = new Set(items.flatMap((item) => (item.mainTileId ? [] : (rows.find((r) => r.id === item.id)?.tileId ?? []))))
-      for (const source of sources) undo.push(step(async () => ({ ok: await picker!.activities.reorder(listOrder(source)) })))
+      const sources: ActivityPlace[] = []
+      for (const item of items) {
+        const from = item.mainTileId ? null : placeOfId(item.id)
+        if (from && !sources.some((other) => isSamePlace(other, from))) sources.push(from)
+      }
+      for (const source of sources) undo.push(step(async () => ({ ok: await picker!.activities.reorder(orderIn(source)) })))
       const waiting = undo.length
       for (const item of items) {
-        const from = item.mainTileId ?? rows.find((r) => r.id === item.id)?.tileId
-        if (item.mainTileId) {
+        if (item.mainTileId && 'tileId' in place) {
           const tile = tileOf(item.mainTileId)
-          const result = await apiConvertTileToActivity(item.mainTileId, targetTileId)
+          const result = await apiConvertTileToActivity(item.mainTileId, place.tileId)
           error = convertProblem(result)
           if (!error && tile) {
             undo.push(async () => {
@@ -201,9 +228,10 @@ export function useActivityTransfer(): UseActivityTransferResult {
             })
           }
         } else {
-          const result = await picker!.activities.moveActivities([item.id], targetTileId)
+          const from = placeOfId(item.id)
+          const result = await picker!.activities.moveActivities([item.id], place)
           error = result.error
-          if (!error && from) undo.push(step(() => apiMoveActivity(item.id, from)))
+          if (!error && from) undo.push('tileId' in from ? step(() => apiMoveActivity(item.id, from.tileId)) : removal(() => apiMoveSubtype(item.id, from)))
         }
         if (error) break
         done += 1
@@ -213,8 +241,8 @@ export function useActivityTransfer(): UseActivityTransferResult {
         text: describeTransfer(
           'Moved',
           items.map((item) => item.name),
-          'activity',
-          labelOf(targetTileId),
+          nounFor(items.map((item) => item.id)),
+          nameOfPlace(place),
           done,
           error,
         ),
@@ -229,8 +257,8 @@ export function useActivityTransfer(): UseActivityTransferResult {
       const created: string[] = []
       let problem: string | null = null
       for (const id of ids) {
-        const from = rows.find((r) => r.id === id)?.tileId
-        const order = from ? listOrder(from) : []
+        const from = placeOfId(id)
+        const order = from ? orderIn(from) : []
         const tileId = generateId()
         const result = await apiConvertActivityToTile(id, isCopy, tileId)
         problem = convertProblem(result)
@@ -239,8 +267,15 @@ export function useActivityTransfer(): UseActivityTransferResult {
         if (isCopy) undo.push(removal(() => apiDeleteTile(tileId)))
         else if (from) {
           undo.push(async () => {
-            const back = await apiConvertTileToActivity(tileId, from)
-            if (!back.ok) return UNREACHABLE
+            if ('tileId' in from) {
+              const back = await apiConvertTileToActivity(tileId, from.tileId)
+              if (!back.ok) return UNREACHABLE
+            } else {
+              const back = await apiMoveSubtype(id, from)
+              if (!back.ok) return back.reason === 'has_history' ? LOGGED : UNREACHABLE
+              // The tile was made for it, and is empty again.
+              if (!(await apiDeleteTile(tileId)).ok) return UNREACHABLE
+            }
             // Its old place in the list, once the others that left with it are back too.
             const known = order.filter((other) => other === id || !ids.includes(other) || ids.indexOf(other) > ids.indexOf(id))
             return (await picker!.activities.reorder(known)) ? null : UNREACHABLE
@@ -248,7 +283,7 @@ export function useActivityTransfer(): UseActivityTransferResult {
         }
       }
       return {
-        text: describeTransfer(verb, ids.map(nameOf), 'activity', 'the main row', created.length, problem),
+        text: describeTransfer(verb, ids.map(nameOf), nounFor(ids), 'the main row', created.length, problem),
         after: () => {
           // The server adds new tiles at the end; put them in the gap they were dropped on.
           if (created.length === 0 || index === undefined || index >= tileOrder.length) return
@@ -267,12 +302,15 @@ export function useActivityTransfer(): UseActivityTransferResult {
   return {
     enabled,
     tiles,
+    rows,
     clipboard,
+    pasting: clipboard ? countOf(clipboard.ids.length, nounFor(clipboard.ids)) : null,
+    nounFor,
     busy,
     mainTileItem,
     copy,
-    paste: async (tileId) => {
-      if (clipboard) await copyInto(clipboard.ids, tileId, 'Pasted')
+    paste: async (place) => {
+      if (clipboard) await copyInto(clipboard.ids, place, 'Pasted')
     },
     pasteAsMainTiles: async (index) => {
       if (clipboard) await toMainRow(clipboard.ids, 'Pasted', index)
@@ -289,9 +327,10 @@ export function useActivityTransfer(): UseActivityTransferResult {
     },
     reorderList: async (next, moved) => {
       if (!picker || next.length === 0) return
-      const tileId = rows.find((r) => r.id === next[0])?.tileId
-      const before = rows.filter((r) => r.tileId === tileId && next.includes(r.id)).map((r) => r.id)
-      await reorder(picker.activities.reorder, before, next, moved, 'activity')
+      const place = placeOfId(next[0]!)
+      if (!place) return
+      const before = orderIn(place).filter((id) => next.includes(id))
+      await reorder(picker.activities.reorder, before, next, moved, nounFor(next))
     },
   }
 }

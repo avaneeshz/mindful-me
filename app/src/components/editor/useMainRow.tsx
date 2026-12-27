@@ -7,6 +7,8 @@ import { DestinationChooser, PromptWindow, type Destination } from '@/components
 import { rowDropAt, orderAfterInsert, type Point, type RowDrop, type TransferMode } from '@/domain/dropTargets'
 import { describeItems } from '@/domain/transferWords'
 import { resolveIcon } from '@/lib/iconRegistry'
+import { SubtypeDestination } from '@/components/editor/SubtypeDestination'
+import type { ActivityPlace } from '@/domain/pickerHierarchy'
 import type { TransferItem, UseActivityTransferResult } from '@/state/useActivityTransfer'
 
 /** Marks a tile on the main row; its value is the tile's id. */
@@ -15,6 +17,8 @@ const MAIN_ROW = 'main-row'
 
 type Prompt =
   | { kind: 'choose'; mode: TransferMode; items: TransferItem[]; fromTileId: string }
+  /** A subtype can go to any tile or activity, so its chooser looks inside them. */
+  | { kind: 'place'; mode: TransferMode; items: TransferItem[]; from: ActivityPlace }
   /** The destination opens a form and would become a list: the one thing that is asked first. */
   | { kind: 'list'; tileId: string; what: string; go: () => void }
 
@@ -31,7 +35,7 @@ export function useMainRow(transfer: UseActivityTransferResult) {
   const names = (items: readonly TransferItem[]) =>
     describeItems(
       items.map((item) => item.name),
-      'activity',
+      transfer.nounFor(items.map((item) => item.id)),
     )
 
   /**
@@ -62,7 +66,7 @@ export function useMainRow(transfer: UseActivityTransferResult) {
     setDrop(null)
     if (!at || items.length === 0) return
     const mode: TransferMode = copy ? 'copy' : 'move'
-    if (at.kind === 'into') into(at.id, names(items), () => void transfer.send(items, at.id, mode))
+    if (at.kind === 'into') into(at.id, names(items), () => void transfer.send(items, { tileId: at.id }, mode))
     else if (!copy && items.every((item) => item.mainTileId)) {
       reorder(
         items.map((item) => item.mainTileId!),
@@ -83,9 +87,9 @@ export function useMainRow(transfer: UseActivityTransferResult) {
       tileId,
       describeItems(
         ids.map(() => undefined),
-        'activity',
+        transfer.nounFor(ids),
       ),
-      () => void transfer.paste(tileId),
+      () => void transfer.paste({ tileId }),
     )
   }
 
@@ -114,7 +118,26 @@ export function useMainRow(transfer: UseActivityTransferResult) {
           onChoose={(id) => {
             close()
             if (id === MAIN_ROW) void transfer.sendToMainRow(prompt.items, prompt.mode)
-            else void transfer.send(prompt.items, id, prompt.mode)
+            else void transfer.send(prompt.items, { tileId: id }, prompt.mode)
+          }}
+          onCancel={close}
+        />
+      )}
+      {prompt?.kind === 'place' && (
+        <SubtypeDestination
+          title={`${prompt.mode === 'move' ? 'Move' : 'Copy'} ${names(prompt.items)} to…`}
+          mode={prompt.mode}
+          movingIds={prompt.items.map((item) => item.id)}
+          from={prompt.from}
+          tiles={transfer.tiles}
+          rows={transfer.rows}
+          onMainRow={() => {
+            close()
+            void transfer.sendToMainRow(prompt.items, prompt.mode)
+          }}
+          onPlace={(place) => {
+            close()
+            void transfer.send(prompt.items, place, prompt.mode)
           }}
           onCancel={close}
         />
@@ -153,6 +176,7 @@ export function useMainRow(transfer: UseActivityTransferResult) {
     reorder,
     pasteInto,
     choose: (mode: TransferMode, items: TransferItem[], fromTileId: string) => setPrompt({ kind: 'choose', mode, items, fromTileId }),
+    chooseForSubtypes: (mode: TransferMode, items: TransferItem[], from: ActivityPlace) => setPrompt({ kind: 'place', mode, items, from }),
     prompts,
   }
 }

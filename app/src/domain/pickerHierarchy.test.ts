@@ -5,11 +5,15 @@ import {
   activityPathNames,
   buildActivityTree,
   collectSubtreeIds,
+  isInsideItself,
+  isSamePlace,
   isSiblingNameTaken,
   isTopLevelNameTaken,
   liveActivityCardsFromRows,
   liveCategoriesFromTiles,
   moveInOrder,
+  placeOf,
+  rowsIn,
   tileIdForActivity,
   type ActivityRow,
   type LiveTile,
@@ -399,5 +403,30 @@ describe('moveInOrder', () => {
     expect(moveInOrder(['a', 'b'], 'a', -1)).toBeNull()
     expect(moveInOrder(['a', 'b'], 'b', 1)).toBeNull()
     expect(moveInOrder(['a', 'b'], 'x', 1)).toBeNull()
+  })
+})
+
+describe('places', () => {
+  const rows = [
+    row({ id: 'meal', name: 'Meal', tileId: 'food' }),
+    row({ id: 'lunch', name: 'Lunch', parentId: 'meal', sortOrder: 1 }),
+    row({ id: 'early', name: 'Early', parentId: 'meal', sortOrder: 0, hidden: true }),
+    row({ id: 'soup', name: 'Soup', parentId: 'lunch' }),
+  ]
+  it('tells a tile from an activity', () => {
+    expect(rows.map(placeOf)).toEqual([{ tileId: 'food' }, { parentId: 'meal' }, { parentId: 'meal' }, { parentId: 'lunch' }])
+    expect(isSamePlace({ tileId: 'x' }, { parentId: 'x' })).toBe(false)
+    expect(isSamePlace({ parentId: 'x' }, { parentId: 'x' })).toBe(true)
+    expect(isSamePlace(null, null)).toBe(false)
+  })
+  it('lists what is directly in a place in order, hidden ones included', () => {
+    expect(rowsIn(rows, { parentId: 'meal' }).map((r) => r.id)).toEqual(['early', 'lunch'])
+    expect(rowsIn(rows, { tileId: 'food' }).map((r) => r.id)).toEqual(['meal'])
+  })
+  it('knows when something would end up inside itself, at any depth', () => {
+    expect(isInsideItself(rows, 'meal', { parentId: 'meal' })).toBe(true)
+    expect(isInsideItself(rows, 'meal', { parentId: 'soup' })).toBe(true)
+    expect(isInsideItself(rows, 'soup', { parentId: 'meal' })).toBe(false)
+    expect(isInsideItself(rows, 'meal', { tileId: 'food' })).toBe(false)
   })
 })

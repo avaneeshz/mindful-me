@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import * as Dialog from '@radix-ui/react-dialog'
+import { SubtypeDestination } from '@/components/editor/SubtypeDestination'
+import type { ActivityPlace, ActivityRow } from '@/domain/pickerHierarchy'
 import { InsertMarker } from './InsertMarker'
 import { DestinationChooser } from './PromptWindow'
 import { SpaceMenu, TransferMenu } from './TransferMenu'
@@ -54,6 +56,32 @@ describe('DestinationChooser', () => {
   })
   it('says so when there is nowhere to go', () => {
     expect(chooser([])).toContain('There is nowhere else to put it.')
+  })
+})
+
+describe('SubtypeDestination', () => {
+  const activity = (id: string, name: string, at: { tileId?: string; parentId?: string }): ActivityRow => ({
+    id, name, tileId: at.tileId ?? null, parentId: at.parentId ?? null, iconKey: null, hidden: false, sortOrder: 0, disappearMode: 'manual', disappearLimit: null,
+  })
+  const tile = { id: 'food', label: 'Food', iconKey: 'circle', hidden: false, sortOrder: 0 }
+  const all = [activity('meal', 'Meal', { tileId: 'food' }), activity('lunch', 'Lunch', { parentId: 'meal' })]
+  const chooser = (from: ActivityPlace, mode: 'move' | 'copy' = 'move', tiles = [tile]) =>
+    rows(
+      renderToStaticMarkup(
+        <Dialog.Root open>
+          <SubtypeDestination title="Move Lunch to…" mode={mode} movingIds={['lunch']} from={from} tiles={tiles} rows={all} onMainRow={noop} onPlace={noop} onCancel={noop} />
+        </Dialog.Root>,
+      ),
+    )
+  it('starts in the tile the subtype is in: the tile itself, or one of its activities', () => {
+    expect(chooser({ parentId: 'meal' })).toEqual(['Cancel', 'All tiles', 'Put it in Food', 'Meal'])
+  })
+  it('does not offer a move to where it already is, but does offer a copy', () => {
+    expect(chooser({ tileId: 'food' })).toContain('It is in Food now (off)')
+    expect(chooser({ tileId: 'food' }, 'copy')).toContain('Put it in Food')
+  })
+  it('shows the main row and all tiles when its tile is hidden', () => {
+    expect(chooser({ parentId: 'meal' }, 'move', [{ ...tile, id: 'work', label: 'Work' }])).toEqual(['Cancel', 'Main row As its own tile', 'Work'])
   })
 })
 

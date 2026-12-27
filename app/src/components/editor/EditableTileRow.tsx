@@ -61,7 +61,7 @@ export function EditableTileRow() {
   const space = useSpaceMenu(transfer.enabled)
   const pasteCount = transfer.enabled ? (transfer.clipboard?.ids.length ?? 0) : 0
   const canPaste = pasteCount > 0 && !transfer.busy
-  const pasting = countOf(pasteCount, 'activity')
+  const { pasting } = transfer
 
   const formItems = (ids: readonly string[]): TransferItem[] => ids.flatMap((id) => transfer.mainTileItem(id) ?? [])
   const { draggingIds, ghost, itemProps, isSelected, selectedIds, wobbles, toggleSelected } = useSelectableReorder<RowDrop>({
@@ -186,12 +186,12 @@ export function EditableTileRow() {
               transfer={transfer}
               mainRow={mainRow}
               rowDrop={{
-                over: (point) => {
+                over: (point, ownTileId) => {
                   if (!windowAway) {
                     setWindowAway(true)
                     mainRow.rowRef.current?.scrollIntoView({ block: 'nearest' })
                   }
-                  return mainRow.over(point, tile.id)
+                  return mainRow.over(point, ownTileId)
                 },
                 release: (items, drop, copy) => {
                   setWindowAway(false)

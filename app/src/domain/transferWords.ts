@@ -1,8 +1,8 @@
 /** The words every copy, paste and move uses, so all of them read the same. */
 
-export type TransferNoun = 'activity' | 'tile' | 'button' | 'state tile'
+export type TransferNoun = 'activity' | 'subtype' | 'tile' | 'button' | 'state tile'
 
-const PLURAL: Record<TransferNoun, string> = { activity: 'activities', tile: 'tiles', button: 'buttons', 'state tile': 'state tiles' }
+const PLURAL: Record<TransferNoun, string> = { activity: 'activities', subtype: 'subtypes', tile: 'tiles', button: 'buttons', 'state tile': 'state tiles' }
 
 /** "1 activity" / "3 activities". */
 export function countOf(count: number, noun: TransferNoun): string {

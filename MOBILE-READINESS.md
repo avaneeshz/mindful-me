@@ -112,7 +112,7 @@ Each of these needs a thin adapter before a native build. Nothing needs changing
 1. Confirm every drag in these two files has a tap equivalent that works on a phone browser.
 2. Keep those paths covered by tests so they can't be removed silently.
 
-**Done:** dragging activities, main tiles, header buttons and State Tiles happens only in Edit mode, on the shared pointer engine (`components/ui/usePointerReorder.ts`), which works the same with a mouse and a finger. Moving and copying to another place also exist as menu actions (hold, or right-click), and `e2e/` covers both. Nothing sets drag data for `Timeline.tsx` any more, so its HTML5 drop handlers can be removed.
+**Done:** dragging activities, subtypes, main tiles, header buttons and State Tiles happens only in Edit mode, on the shared pointer engine (`components/ui/usePointerReorder.ts`), which works the same with a mouse and a finger. Moving and copying to another place also exist as menu actions (hold, or right-click), and `e2e/` covers both. Nothing sets drag data for `Timeline.tsx` any more, so its HTML5 drop handlers can be removed.
 
 A native app would rebuild these gestures (Reanimated + Gesture Handler) on top of the same `domain/scheduling.ts` functions.
 

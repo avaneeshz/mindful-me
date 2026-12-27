@@ -15,7 +15,12 @@ Product decisions that change or make an exception to a standing rule. Newest fi
 - **One question stays:** dropping onto, or pasting into, a tile that opens a form turns it into a list, so the app asks first. In "Move to…" those tiles are marked Form with a note instead.
 - **Log data is never pasted by accident.** "Paste with log data" is a separate menu choice, for header buttons and State Tiles only.
 - **One Edit switch** covers the State Tiles and the window inside each of them.
-- **Not included:** options inside an activity.
+- **Subtypes work the same way**, inside the window of their activity, at any depth:
+  - A subtype can move or be copied into another activity, into a tile (it becomes an activity there) or onto the main row (it becomes a form tile). Move to… looks into one tile or activity at a time instead of showing one long list.
+  - A subtype has no form of its own; it is logged with its activity's. When it becomes an activity it gets that same form.
+  - Past logs stay under the activity they were logged with.
+  - An activity goes inside another only as a copy (Copy, then Paste). Moving it in would leave its logs and form without an activity. A copy pasted inside another uses that activity's form.
+  - Nothing goes inside itself, and a subtype cannot move to where its name is already taken.
 
 ## 2026-11-19 — Voice dictation
 
