@@ -2,6 +2,21 @@
 
 Product decisions that change or make an exception to a standing rule. Newest first.
 
+## 2026-12-27 — One way to copy, paste and move
+
+- **Edit mode only.** The everyday screen logs, and nothing else: no dragging, selecting, copying or pasting of tiles and activities there. This is the rule the header buttons and State Tiles already had. The cost is one extra tap on Edit.
+- **The same gestures everywhere** (header buttons, a state tile's buttons, State Tiles, main tiles, activities in a tile):
+  - Tap selects. The pencil opens.
+  - Right-click, or hold with a finger, opens one menu: Copy, Paste, Move to…, Copy to…, always in that order. What can't be done is greyed out, not missing.
+  - Right-click or hold empty space (or the "Add" control at its end) offers Paste here.
+  - Ctrl/Cmd + C copies the selection. Ctrl/Cmd + V pastes into the place last clicked, which is highlighted. Pointing at something is not enough.
+- **Dragging moves straight away**, without a "Move or copy?" question. Holding Ctrl (Option on a Mac) copies instead; a finger uses Copy to… in the menu. A line shows where it will land; nothing shifts out of the way.
+- **Undo replaces the question.** Every outcome is one message in one place with Undo (also Ctrl/Cmd + Z). Undoing a move puts things back exactly, including a form tile's name, icon and colour, and its place. A copy that has been logged since is kept.
+- **One question stays:** dropping onto, or pasting into, a tile that opens a form turns it into a list, so the app asks first. In "Move to…" those tiles are marked Form with a note instead.
+- **Log data is never pasted by accident.** "Paste with log data" is a separate menu choice, for header buttons and State Tiles only.
+- **One Edit switch** covers the State Tiles and the window inside each of them.
+- **Not included:** options inside an activity.
+
 ## 2026-11-19 — Voice dictation
 
 - **What:** a mic button on free-text note fields. Tap to start, tap to stop; the speech is transcribed and inserted at the cursor. Classic and Lumen share one hook (`useDictationField`) and differ only in look.

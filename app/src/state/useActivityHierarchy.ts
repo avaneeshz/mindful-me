@@ -38,21 +38,28 @@ export interface UseActivityHierarchyResult {
   setActivityNoteLabels: (id: string, first: string | null, second: string | null) => void
   hideActivity: (id: string) => void
   unhideActivity: (id: string) => void
-  reorder: (orderedIds: string[]) => void
+  /** Resolves with whether the server kept the new order. */
+  reorder: (orderedIds: string[]) => Promise<boolean>
   deleteActivity: (id: string) => Promise<{ ok: true } | { ok: false; reason: 'has_history' | 'unreachable' }>
   /**
    * Copies activities (forms only — never their logged history) into `tileId` of the frame on
    * screen. The sources may belong to any frame. Needs a connection: the server builds the copy
-   * and its " (n)" name. Resolves with how many were copied.
+   * and its " (n)" name.
    */
-  copyActivities: (sourceIds: readonly string[], tileId: string) => Promise<BulkResult>
+  copyActivities: (sourceIds: readonly string[], tileId: string) => Promise<CopyResult>
   /** Moves top-level activities (and their logged history) to another tile of this frame. */
   moveActivities: (ids: readonly string[], tileId: string) => Promise<BulkResult>
   /** Re-reads the list from the server (after a server-side copy). */
   reload: () => Promise<void>
 }
 
-/** Outcome of copying or moving several activities: how many landed, and a message when not all did. */
+/** Outcome of copying several activities: the new ones, and a message when not all were made. */
+export interface CopyResult {
+  created: string[]
+  error: string | null
+}
+
+/** Outcome of moving several activities: how many landed, and a message when not all did. */
 export interface BulkResult {
   done: number
   error: string | null
@@ -315,15 +322,15 @@ export function useActivityHierarchy(): UseActivityHierarchyResult {
   const hideActivity = useCallback((id: string) => setHidden(id, true), [setHidden])
   const unhideActivity = useCallback((id: string) => setHidden(id, false), [setHidden])
 
-  const reorder = useCallback((orderedIds: string[]): void => {
+  const reorder = useCallback(async (orderedIds: string[]): Promise<boolean> => {
     const orderIndex = new Map(orderedIds.map((id, index) => [id, index]))
     const apply = () => setActivities((prev) => prev.map((a) => (orderIndex.has(a.id) ? { ...a, sortOrder: orderIndex.get(a.id)! } : a)))
     if (!supabaseConfigured) {
       apply()
-      return
+      return true
     }
     const previousOrder = new Map(activitiesRef.current.map((a) => [a.id, a.sortOrder]))
-    void serverWrite({
+    const saved = await serverWrite({
       failure: 'Couldn’t save the new activity order.',
       label: 'Reorder activities',
       key: 'activity:order',
@@ -331,6 +338,7 @@ export function useActivityHierarchy(): UseActivityHierarchyResult {
       rollback: () => setActivities((prev) => prev.map((a) => (previousOrder.has(a.id) ? { ...a, sortOrder: previousOrder.get(a.id)! } : a))),
       run: async () => fromBoolean(await apiReorderActivities(orderedIds)),
     })
+    return saved.ok
   }, [])
 
   const deleteActivity = useCallback(
@@ -360,13 +368,14 @@ export function useActivityHierarchy(): UseActivityHierarchyResult {
   }, [])
 
   const copyActivities = useCallback(
-    async (sourceIds: readonly string[], tileId: string): Promise<BulkResult> => {
-      if (!supabaseConfigured) return { done: 0, error: OFFLINE_MESSAGE }
-      let done = 0
+    async (sourceIds: readonly string[], tileId: string): Promise<CopyResult> => {
+      if (!supabaseConfigured) return { created: [], error: OFFLINE_MESSAGE }
+      const created: string[] = []
       let error: string | null = null
       for (const sourceId of sourceIds) {
-        const result = await apiCopyActivity(sourceId, tileId, generateId())
-        if (result.ok) done += 1
+        const id = generateId()
+        const result = await apiCopyActivity(sourceId, tileId, id)
+        if (result.ok) created.push(id)
         else {
           error =
             result.reason === 'not_found'
@@ -377,8 +386,8 @@ export function useActivityHierarchy(): UseActivityHierarchyResult {
           break
         }
       }
-      if (done > 0) await reload()
-      return { done, error }
+      if (created.length > 0) await reload()
+      return { created, error }
     },
     [reload],
   )

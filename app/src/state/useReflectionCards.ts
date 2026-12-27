@@ -124,7 +124,8 @@ export function useReflectionCards() {
       return
     }
     // The built-in tiles show until the account's own names, pictures and order arrive.
-    publish({ ...EMPTY, owner })
+    // Reading them again for the same account keeps what is on screen until the answers are in.
+    if (snapshot.owner !== owner) publish({ ...EMPTY, owner })
     let cancelled = false
     void apiListReflectionCardOverrides().then((rows) => {
       if (cancelled || rows === null || snapshot.owner !== owner) return

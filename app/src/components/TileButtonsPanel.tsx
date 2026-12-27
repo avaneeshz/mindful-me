@@ -72,7 +72,7 @@ export function TileButtonsPanel({
     reload,
     status,
   } = useSharedHeaderButtons()
-  const buttonTransfer = useStructureTransfer(reload)
+  const buttonTransfer = useStructureTransfer('header-buttons', reload, card)
   const { state, viewedDate, logQuickLog } = useBoard()
   const board = tileBoard(card)
   const rows = useMemo(() => groupHeaderButtons(board.groups, board.visible), [board.groups, board.visible])
@@ -136,7 +136,6 @@ export function TileButtonsPanel({
             onDeleteGroup={deleteGroup}
             onReorderGroups={reorderGroups}
             transfer={buttonTransfer}
-            tileCard={card}
             renderButton={(button) =>
               button.category === 'notes' ? (
                 <NoteButtonPill buttonKey={button.key ?? button.id} label={button.label} />

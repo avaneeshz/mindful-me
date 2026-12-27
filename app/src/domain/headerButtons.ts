@@ -670,6 +670,23 @@ export function layoutAfterMoveMany(
   })
 }
 
+/**
+ * The layout after dropping `ids` into the gap at `index` of a category. The gap is counted on the
+ * screen, where the dragged buttons still hold their places.
+ */
+export function layoutAfterInsert(layout: HeaderButtonLayout, ids: readonly string[], toGroupId: string, index: number): HeaderButtonLayout {
+  const target = layout.find((entry) => entry.groupId === toGroupId)?.buttonIds ?? []
+  const before = target.slice(0, index).filter((id) => !ids.includes(id)).length
+  return layoutAfterMoveMany(layout, ids, toGroupId, before)
+}
+
+/** The category `ids` were dragged into, when that is not where they all were; null for a plain reorder. */
+export function categoryChangedTo(before: HeaderButtonLayout, after: HeaderButtonLayout, ids: readonly string[]): string | null {
+  const groupIn = (layout: HeaderButtonLayout, id: string) => layout.find((entry) => entry.buttonIds.includes(id))?.groupId
+  const moved = ids.find((id) => groupIn(before, id) !== groupIn(after, id))
+  return moved === undefined ? null : (groupIn(after, moved) ?? null)
+}
+
 export function layoutsEqual(a: HeaderButtonLayout, b: HeaderButtonLayout): boolean {
   return JSON.stringify(a) === JSON.stringify(b)
 }

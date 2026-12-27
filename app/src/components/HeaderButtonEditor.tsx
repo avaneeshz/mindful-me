@@ -25,6 +25,7 @@ import {
 } from '@/domain/headerButtonForm'
 import { allActivityCards, findCard, firstLevelOptionNames } from '@/data/activities'
 import { catalogIdForName } from '@/api/catalog'
+import { SPACE_ATTR } from '@/components/ui/useSpaceMenu'
 import { fieldClass, labelClass } from '@/components/ui/formField'
 import { cn } from '@/lib/utils'
 
@@ -104,12 +105,14 @@ export function EditModeControls({
 }
 
 /** A dashed "add" chip — one per category row ("Add button"), and one under the last row ("Add category"). */
+/** Counts as empty space of its category: holding it, or right-clicking it, offers Paste here. */
 export function AddHeaderButtonChip({ label = 'Add button', onClick }: { label?: string; onClick: () => void }) {
   return (
     <button
       type="button"
       aria-label={label}
       onClick={onClick}
+      {...{ [SPACE_ATTR]: '' }}
       className={cn(
         chipVariants({ tone: 'surface', size: 'sm', interactive: true }),
         'border-dashed font-semibold text-ink-dim hover:text-ink',
