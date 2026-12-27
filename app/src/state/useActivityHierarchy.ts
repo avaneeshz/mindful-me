@@ -4,6 +4,7 @@ import {
   apiDeleteActivity,
   apiListActivities,
   apiMoveActivity,
+  apiMoveSubtype,
   apiProvisionDefaultActivities,
   apiCreateActivity,
   apiReorderActivities,
@@ -14,7 +15,7 @@ import {
 } from '@/api/activityHierarchy'
 import { ACTIVITY_CARDS, CATEGORY_ORDER } from '@/data/activities'
 import { generateId } from '@/domain/scheduling'
-import { collectSubtreeIds, type ActivityRow } from '@/domain/pickerHierarchy'
+import { collectSubtreeIds, type ActivityPlace, type ActivityRow } from '@/domain/pickerHierarchy'
 import { supabaseConfigured } from '@/lib/supabaseClient'
 import { fromBoolean, fromReasoned, serverWrite, type WriteOutcome } from './serverWrite'
 
@@ -42,13 +43,13 @@ export interface UseActivityHierarchyResult {
   reorder: (orderedIds: string[]) => Promise<boolean>
   deleteActivity: (id: string) => Promise<{ ok: true } | { ok: false; reason: 'has_history' | 'unreachable' }>
   /**
-   * Copies activities (forms only — never their logged history) into `tileId` of the frame on
-   * screen. The sources may belong to any frame. Needs a connection: the server builds the copy
+   * Copies activities (forms only — never their logged history) into a tile of the frame on
+   * screen, or into an activity as subtypes. The sources may belong to any frame. Needs a connection: the server builds the copy
    * and its " (n)" name.
    */
-  copyActivities: (sourceIds: readonly string[], tileId: string) => Promise<CopyResult>
-  /** Moves top-level activities (and their logged history) to another tile of this frame. */
-  moveActivities: (ids: readonly string[], tileId: string) => Promise<BulkResult>
+  copyActivities: (sourceIds: readonly string[], place: ActivityPlace) => Promise<CopyResult>
+  /** Moves activities (and their logged history) to another tile of this frame, and subtypes to another activity or out to a tile. */
+  moveActivities: (ids: readonly string[], place: ActivityPlace) => Promise<BulkResult>
   /** Re-reads the list from the server (after a server-side copy). */
   reload: () => Promise<void>
 }
@@ -368,13 +369,13 @@ export function useActivityHierarchy(): UseActivityHierarchyResult {
   }, [])
 
   const copyActivities = useCallback(
-    async (sourceIds: readonly string[], tileId: string): Promise<CopyResult> => {
+    async (sourceIds: readonly string[], place: ActivityPlace): Promise<CopyResult> => {
       if (!supabaseConfigured) return { created: [], error: OFFLINE_MESSAGE }
       const created: string[] = []
       let error: string | null = null
       for (const sourceId of sourceIds) {
         const id = generateId()
-        const result = await apiCopyActivity(sourceId, tileId, id)
+        const result = await apiCopyActivity(sourceId, place, id)
         if (result.ok) created.push(id)
         else {
           error =
@@ -393,17 +394,22 @@ export function useActivityHierarchy(): UseActivityHierarchyResult {
   )
 
   const moveActivities = useCallback(
-    async (ids: readonly string[], tileId: string): Promise<BulkResult> => {
+    async (ids: readonly string[], place: ActivityPlace): Promise<BulkResult> => {
       if (!supabaseConfigured) return { done: 0, error: OFFLINE_MESSAGE }
       let done = 0
       let error: string | null = null
       for (const id of ids) {
-        const result = await apiMoveActivity(id, tileId)
+        const row = activitiesRef.current.find((a) => a.id === id)
+        // An activity stays an activity: its logs and form need it to be one. Only a copy goes inside another.
+        const result =
+          'tileId' in place && row?.parentId === null ? await apiMoveActivity(id, place.tileId) : await apiMoveSubtype(id, place)
         if (result.ok) done += 1
         else {
           error =
             result.reason === 'duplicate_name'
-              ? 'That tile already has an activity with this name.'
+              ? 'parentId' in place
+                ? `It already has a subtype called ${row?.name ?? 'that'}.`
+                : `You already have an activity called ${row?.name ?? 'that'}.`
               : result.reason === 'not_found'
                 ? 'The activity no longer exists.'
                 : result.reason === 'invalid_target'

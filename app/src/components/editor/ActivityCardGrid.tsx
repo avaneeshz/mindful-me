@@ -24,7 +24,7 @@ const badge =
   'absolute top-xs z-10 flex size-[24px] items-center justify-center rounded-full border border-line bg-surface text-ink-dim transition-colors hover:bg-inv-bg hover:text-inv-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink'
 
 /**
- * A tile's activities as square cards, laid out like the tile row. Tap a card
+ * A tile's activities, or an activity's subtypes, as square cards, laid out like the tile row. Tap a card
  * to select it, then drag to reorder (the same select-and-drag the tiles and
  * header buttons use). From the keyboard, select a card, then the arrow keys
  * move it. A card dragged out of the grid can be dropped on the main row (`rowDrop`); with Ctrl

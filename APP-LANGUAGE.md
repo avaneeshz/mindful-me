@@ -68,7 +68,7 @@ They come in three groups, always in this order. A button can only be moved with
 |---|---|---|
 | **Tile** | A top-level group (e.g. Sleep, Food). Has a name, icon and optional colour. | Table `tiles` |
 | **Activity** | Something you log, inside a tile. | Table `activities` (top level) |
-| **Subtype** | A more specific activity inside an activity, any depth. | Table `activities` (`parent_id`) |
+| **Subtype** | A more specific activity inside an activity, any depth. In Edit mode it is copied, pasted, moved and dragged like an activity; moved out to a tile, it becomes an activity. | Table `activities` (`parent_id`) |
 | **Icon** | A built-in icon or one you uploaded. | `icon_key`; `lib/iconRegistry.ts` |
 | **Uploaded icon** | Your own PNG or SVG, square, at least 128 × 128 px, up to 200 KB. The background is removed and it becomes a single colour that matches the theme. You approve the preview before it's saved. | Table `custom_icons`; `IconPicker.tsx`; `icon_key` = `custom:<id>` |
 | **Hide / Restore** | Takes a tile or activity out of the row without deleting it. | `hidden` column |

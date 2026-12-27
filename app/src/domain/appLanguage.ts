@@ -34,7 +34,7 @@ export const APP_SECTIONS: Record<AppSectionId, AppSection> = {
   tileActivities: {
     id: 'tileActivities',
     name: 'Tile/Activities',
-    description: 'Your tiles and the activities inside them. Drag to move, or hold Ctrl (Option on a Mac) to copy. Right-click or hold a tile, or an empty spot, to copy and paste. The pencil opens a tile and its activities.',
+    description: 'Your tiles and the activities inside them. Drag to move, or hold Ctrl (Option on a Mac) to copy. Right-click or hold a tile, or an empty spot, to copy and paste. The pencil opens a tile, its activities and their subtypes, which work the same way.',
   },
   stateTiles: {
     id: 'stateTiles',

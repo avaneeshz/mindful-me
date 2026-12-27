@@ -2,8 +2,9 @@ import { useState } from 'react'
 import { ChevronLeft, Pencil, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ActivityFieldsPanel } from '@/components/editor/ActivityFieldsPanel'
-import { AddNameRow, EditableActivityList, RowIconButton } from '@/components/editor/ActivityRows'
-import { HiddenInSettingsLink } from '@/components/settings/HiddenItemsPanel'
+import { AddNameRow, RowIconButton } from '@/components/editor/ActivityRows'
+import { EditableCardList, type WindowRowDrop } from '@/components/editor/EditableCardList'
+import type { MainRow } from '@/components/editor/useMainRow'
 import { InlineNameForm } from '@/components/editor/InlineNameForm'
 import { ColorPicker } from '@/components/ui/ColorPicker'
 import { IconPicker } from '@/components/editor/IconPicker'
@@ -18,12 +19,13 @@ import {
 } from '@/domain/pickerHierarchy'
 import type { UseActivityFieldsResult } from '@/state/useActivityFields'
 import type { UseActivityHierarchyResult } from '@/state/useActivityHierarchy'
+import type { UseActivityTransferResult } from '@/state/useActivityTransfer'
 
 /**
  * One activity's own editor, reached from the pencil on its row: rename it,
  * change its icon (built-in or uploaded),
- * manage its subtypes (children — each with its own pencil, so the same
- * screen serves every depth), and shape what is recorded when it is logged:
+ * manage its subtypes (children — cards like a tile's activities, each with its own
+ * pencil, so the same screen serves every depth), and shape what is recorded when it is logged:
  * its own notes and multiple-select fields, with their options
  * (`ActivityFieldsPanel`).
  */
@@ -35,6 +37,9 @@ export function ActivityEditView({
   tiles,
   activities,
   activityFields,
+  transfer,
+  mainRow,
+  rowDrop,
   onBack,
   onOpen,
   onClose,
@@ -48,6 +53,10 @@ export function ActivityEditView({
   tiles: readonly Pick<LiveTile, 'id' | 'color'>[]
   activities: UseActivityHierarchyResult
   activityFields: UseActivityFieldsResult
+  transfer: UseActivityTransferResult
+  mainRow: Pick<MainRow, 'chooseForSubtypes'>
+  /** The main row behind this window, for a subtype dragged out of it. */
+  rowDrop: WindowRowDrop
   onBack: () => void
   onOpen: (id: string) => void
   onClose: () => void
@@ -58,6 +67,7 @@ export function ActivityEditView({
   const ActivityIcon = resolveIcon(activity.iconKey)
   const rows = activities.activities
   const { visible, hidden } = childrenOf(rows, activity.id, tileId)
+  const place = { parentId: activity.id }
   const parent = activity.parentId ? rows.find((a) => a.id === activity.parentId) : null
   // What shows when this activity has no colour of its own.
   const inheritedColor = parent
@@ -140,21 +150,22 @@ export function ActivityEditView({
         <IconPicker value={activity.iconKey} onChange={(iconKey) => activities.setActivityIcon(activity.id, iconKey)} />
       )}
 
-      <section aria-label="Subtypes" className="flex flex-col gap-sm">
-        <h4 className="text-caption font-bold uppercase tracking-tag text-ink-dim">Subtypes</h4>
-        <EditableActivityList
-          rows={visible}
-          emptyText="No subtypes yet. This activity is logged as it is. Add one below, for example Deep work under Focus work."
-          subtitle={(row) =>
-            childrenOf(rows, row.id, tileId)
-              .visible.map((c) => c.name)
-              .join(' · ')
-          }
-          colorFor={(row) => effectiveActivityColor(rows, tiles, row.id)}
-          onOpen={onOpen}
-          onReorder={activities.reorder}
-          onHide={activities.hideActivity}
-        />
+      <EditableCardList
+        title="Subtypes"
+        place={place}
+        placeName={activity.name}
+        visible={visible}
+        hidden={hidden}
+        emptyText="No subtypes yet. This activity is logged as it is. Add one below, for example Deep work under Focus work."
+        colorFor={(row) => effectiveActivityColor(rows, tiles, row.id)}
+        itemsFor={(ids) => visible.flatMap((row) => (ids.includes(row.id) ? [{ id: row.id, name: row.name, mainTileId: null }] : []))}
+        onOpen={onOpen}
+        onHide={activities.hideActivity}
+        transfer={transfer}
+        onPaste={() => void transfer.paste(place)}
+        onSendTo={(mode, items) => mainRow.chooseForSubtypes(mode, items, place)}
+        rowDrop={rowDrop}
+      >
         <AddNameRow
           label="New subtype name"
           placeholder="New subtype"
@@ -163,8 +174,7 @@ export function ActivityEditView({
           }
           onAdd={(name) => activities.addActivity({ name, parentId: activity.id })}
         />
-        <HiddenInSettingsLink count={hidden.length} noun="option" />
-      </section>
+      </EditableCardList>
 
       <ActivityFieldsPanel activity={activity} rows={rows} data={activityFields} onOpenActivity={onOpen} />
     </>

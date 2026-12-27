@@ -40,6 +40,8 @@ export const activitiesOf = (label, frame = 1) =>
   sql(`select string_agg(a.name, ', ' order by a.sort_order) from activities a join tiles t on t.id=a.tile_id
        where t.label='${label}' and t.frame=${frame} and t.created_by='${UID}' and a.parent_id is null`)
 export const activityId = (name) => sql(`select string_agg(id::text, ',') from activities where created_by='${UID}' and name='${name}' and frame=1`)
+export const subtypesOf = (name) =>
+  sql(`select string_agg(c.name, ', ' order by c.sort_order) from activities c join activities a on a.id=c.parent_id where a.created_by='${UID}' and a.frame=1 and a.name='${name}'`)
 export const mainRow = () =>
   sql(`select string_agg(label || case when direct then '*' else '' end, ', ' order by sort_order) from tiles where created_by='${UID}' and frame=1 and not hidden`)
 export const buttonsOf = (group) =>
